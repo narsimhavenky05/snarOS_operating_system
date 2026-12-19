@@ -1,0 +1,17 @@
+* text=auto
+
+*.c text eol=lf
+*.h text eol=lf
+*.asm text eol=lf
+*.ld text eol=lf
+
+Makefile text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+LICENSE text eol=lf
+
+*.bin binary
+*.elf binary
+*.img binary
+*.iso binary
+*.o binary

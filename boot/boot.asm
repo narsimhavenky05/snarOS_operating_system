@@ -1,86 +1,152 @@
+
 bits 16
 org 0x7C00
+
+%ifndef KERNEL_SECTORS
+    %error "KERNEL_SECTORS is not defined"
+%endif
+
+%if KERNEL_SECTORS < 1 || KERNEL_SECTORS > 54
+    %error "Kernel exceeds current bootloader memory limit"
+%endif
 
 start:
     cli
 
-    ; Save BIOS boot drive
+    ; Initialize real-mode environment
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
+    mov ss, ax
+    mov sp, 0x7C00
+    cld
+
+    ; Preserve BIOS boot drive
     mov [boot_drive], dl
 
-    ; Set ES = 0
-    xor ax, ax
-    mov es, ax
+    sti
 
-    ; Load kernel from disk
-    ; Kernel starts at sector 2
-    ; KERNEL_SECTORS will be supplied by the build system
-    mov ah, 0x02
-    mov al, KERNEL_SECTORS
-    mov ch, 0
-    mov cl, 2
-    mov dh, 0
+    ; Check BIOS Extended Disk Drive support
+    mov ah, 0x41
+    mov bx, 0x55AA
     mov dl, [boot_drive]
-
-    ; Load kernel at physical address 0x1000
-    mov bx, 0x1000
     int 0x13
 
-    ; Check for disk read error
     jc disk_error
+    cmp bx, 0xAA55
+    jne disk_error
+    test cx, 1
+    jz disk_error
 
-    ; Load GDT
+    mov word [remaining_sectors], KERNEL_SECTORS
+
+.load_kernel:
+
+    mov byte [retry_count], 3
+
+.retry:
+
+    ; Read one sector using LBA
+    mov word [dap_count], 1
+    mov si, disk_address_packet
+    mov ah, 0x42
+    mov dl, [boot_drive]
+    int 0x13
+
+    jnc .sector_loaded
+
+    ; Reset disk before retrying
+    xor ah, ah
+    mov dl, [boot_drive]
+    int 0x13
+
+    dec byte [retry_count]
+    jnz .retry
+
+    jmp disk_error
+
+.sector_loaded:
+
+    ; Advance destination by 512 bytes
+    add word [dap_offset], 512
+
+    ; Advance disk LBA
+    add dword [dap_lba], 1
+    adc dword [dap_lba + 4], 0
+
+    dec word [remaining_sectors]
+    jnz .load_kernel
+
+    cli
+
+    ; Load Global Descriptor Table
     lgdt [gdt_descriptor]
 
-    ; Enter protected mode
+    ; Enable protected mode
     mov eax, cr0
-    or eax, 0x1
+    or eax, 1
     mov cr0, eax
 
-    ; Far jump to flush CPU pipeline
     jmp 0x08:protected_mode
 
-
 disk_error:
+
+    xor ax, ax
+    mov ds, ax
+    cld
+
     mov si, error_message
 
-.print_error:
+.print:
+
     lodsb
     test al, al
     jz .halt
 
     mov ah, 0x0E
+    mov bx, 0x0007
     int 0x10
-    jmp .print_error
+
+    jmp .print
 
 .halt:
+
     cli
     hlt
     jmp .halt
 
+align 4
 
-bits 32
+disk_address_packet:
 
-protected_mode:
-    mov ax, 0x10
-    mov ds, ax
-    mov es, ax
-    mov fs, ax
-    mov gs, ax
-    mov ss, ax
+    db 0x10
+    db 0
 
-    ; Set up stack
-    mov esp, 0x90000
+dap_count:
+    dw 1
 
-    ; Jump to loaded kernel
-    jmp 0x1000
+dap_offset:
+    dw 0x1000
 
+dap_segment:
+    dw 0
+
+dap_lba:
+    dq 1
 
 boot_drive:
     db 0
 
-error_message:
-    db "Disk read error!", 0
+retry_count:
+    db 0
 
+remaining_sectors:
+    dw 0
+
+error_message:
+    db "snarOS: Disk loading failed!", 0
+
+align 8
 
 gdt_start:
 
@@ -109,6 +175,24 @@ gdt_descriptor:
     dw gdt_end - gdt_start - 1
     dd gdt_start
 
+bits 32
+
+protected_mode:
+
+    mov ax, 0x10
+
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    mov ss, ax
+
+    mov esp, 0x90000
+    xor ebp, ebp
+
+    cld
+
+    jmp 0x1000
 
 times 510 - ($ - $$) db 0
 dw 0xAA55
