@@ -116,7 +116,7 @@ static void render(void)
     int c = 0;
     terminal_set_color(15, 1);
     fill_row(0);
-    row_text(0, &c, " snarOS | Multiline editor ");
+    row_text(0, &c, " snarOS | Multiline editor | IDT + INT3 OK ");
     c = 0;
     fill_row(1);
     row_text(1, &c, "Arrows: move  Home/End  Ins/Del  PgUp/PgDn  Ctrl+A/E/U/K/L");
