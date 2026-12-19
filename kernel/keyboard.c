@@ -1,207 +1,274 @@
 #include "keyboard.h"
-#include "terminal.h"
+#include "io.h"
 
-#define KEYBOARD_DATA_PORT   0x60
-#define KEYBOARD_STATUS_PORT 0x64
+#define DATA_PORT 0x60
+#define STATUS_PORT 0x64
+#define LED_BUDGET 100000u
 
-static int shift_pressed = 0;
-static int caps_lock = 0;
-static int num_lock = 0;
+static const char normal[128] = {
+    [0x02]='1',[0x03]='2',[0x04]='3',[0x05]='4',[0x06]='5',
+    [0x07]='6',[0x08]='7',[0x09]='8',[0x0A]='9',[0x0B]='0',
+    [0x0C]='-',[0x0D]='=',[0x10]='q',[0x11]='w',[0x12]='e',
+    [0x13]='r',[0x14]='t',[0x15]='y',[0x16]='u',[0x17]='i',
+    [0x18]='o',[0x19]='p',[0x1A]='[',[0x1B]=']',[0x1E]='a',
+    [0x1F]='s',[0x20]='d',[0x21]='f',[0x22]='g',[0x23]='h',
+    [0x24]='j',[0x25]='k',[0x26]='l',[0x27]=';',[0x28]='\'',
+    [0x29]='`',[0x2B]='\\',[0x2C]='z',[0x2D]='x',[0x2E]='c',
+    [0x2F]='v',[0x30]='b',[0x31]='n',[0x32]='m',[0x33]=',',
+    [0x34]='.',[0x35]='/',[0x39]=' '
+};
 
-static inline unsigned char inb(unsigned short port)
+static const char shifted[128] = {
+    [0x02]='!',[0x03]='@',[0x04]='#',[0x05]='$',[0x06]='%',
+    [0x07]='^',[0x08]='&',[0x09]='*',[0x0A]='(',[0x0B]=')',
+    [0x0C]='_',[0x0D]='+',[0x1A]='{',[0x1B]='}',[0x27]=':',
+    [0x28]='"',[0x29]='~',[0x2B]='|',[0x33]='<',[0x34]='>',
+    [0x35]='?'
+};
+
+static unsigned short modifiers;
+static unsigned char down[256];
+static unsigned char extended_prefix, pause_pos;
+static unsigned char led_dirty, led_mask, led_retries;
+static unsigned int led_budget;
+
+enum led_state {
+    LED_IDLE, LED_SEND_COMMAND, LED_WAIT_COMMAND,
+    LED_SEND_MASK, LED_WAIT_MASK
+};
+
+static enum led_state led_state;
+
+static void led_step(enum led_state state)
 {
-    unsigned char value;
-
-    __asm__ volatile (
-        "inb %1, %0"
-        : "=a"(value)
-        : "Nd"(port)
-    );
-
-    return value;
+    led_state = state;
+    led_budget = LED_BUDGET;
 }
 
-static inline void outb(unsigned short port, unsigned char value)
+static unsigned char desired_leds(void)
 {
-    __asm__ volatile (
-        "outb %0, %1"
-        :
-        : "a"(value), "Nd"(port)
-    );
+    return ((modifiers & MOD_SCROLL) ? 1 : 0)
+         | ((modifiers & MOD_NUM) ? 2 : 0)
+         | ((modifiers & MOD_CAPS) ? 4 : 0);
 }
 
-static void keyboard_set_num_lock_led(int enabled)
+/* Non-blocking LED transaction: input polling continues during ACK waits.
+ * The budget counts polls, not milliseconds (PIT is not implemented yet).
+ */
+static void led_service(unsigned char status)
 {
-    while (inb(KEYBOARD_STATUS_PORT) & 0x02)
-    {
+    if (led_state == LED_IDLE) {
+        if (!led_dirty) return;
+        led_dirty = 0;
+        led_mask = desired_leds();
+        led_retries = 0;
+        led_step(LED_SEND_COMMAND);
     }
 
-    outb(KEYBOARD_DATA_PORT, 0xED);
-
-    while (!(inb(KEYBOARD_STATUS_PORT) & 0x01))
-    {
+    if (led_budget == 0) {
+        led_state = LED_IDLE;
+        return;
     }
+    --led_budget;
 
-    inb(KEYBOARD_DATA_PORT);
+    if (status & 3) return;
 
-    while (inb(KEYBOARD_STATUS_PORT) & 0x02)
-    {
+    if (led_state == LED_SEND_COMMAND) {
+        io_out8(DATA_PORT, 0xED);
+        led_step(LED_WAIT_COMMAND);
+    } else if (led_state == LED_SEND_MASK) {
+        io_out8(DATA_PORT, led_mask);
+        led_step(LED_WAIT_MASK);
     }
+}
 
-    outb(KEYBOARD_DATA_PORT, enabled ? 0x02 : 0x00);
+static int led_response(unsigned char byte)
+{
+    if (byte != 0xFA && byte != 0xFE) return 0;
+
+    if (led_state != LED_WAIT_COMMAND && led_state != LED_WAIT_MASK)
+        return 1;
+
+    if (byte == 0xFA) {
+        if (led_state == LED_WAIT_COMMAND) {
+            led_retries = 0;
+            led_step(LED_SEND_MASK);
+        } else {
+            led_state = LED_IDLE;
+        }
+    } else if (led_retries < 2) {
+        ++led_retries;
+        led_step(led_state == LED_WAIT_COMMAND
+                 ? LED_SEND_COMMAND : LED_SEND_MASK);
+    } else {
+        led_state = LED_IDLE;
+    }
+    return 1;
 }
 
 void keyboard_initialize(void)
 {
-    shift_pressed = 0;
-    caps_lock = 0;
-    num_lock = 0;
+    modifiers = 0;
+    extended_prefix = pause_pos = 0;
+    for (unsigned i = 0; i < sizeof down; ++i) down[i] = 0;
+    led_state = LED_IDLE;
+    led_dirty = 1;
+    led_budget = led_retries = led_mask = 0;
 }
 
-char keyboard_getchar(void)
+static key_code navigation(unsigned char sc)
 {
-    unsigned char scancode;
+    switch (sc) {
+    case 0x47: return KEY_HOME;
+    case 0x48: return KEY_UP;
+    case 0x49: return KEY_PAGE_UP;
+    case 0x4B: return KEY_LEFT;
+    case 0x4C: return KEY_KP_CENTER;
+    case 0x4D: return KEY_RIGHT;
+    case 0x4F: return KEY_END;
+    case 0x50: return KEY_DOWN;
+    case 0x51: return KEY_PAGE_DOWN;
+    case 0x52: return KEY_INSERT;
+    case 0x53: return KEY_DELETE;
+    default: return KEY_UNKNOWN;
+    }
+}
 
-    while (1)
-    {
-        /* Wait for keyboard data */
-        if (!(inb(KEYBOARD_STATUS_PORT) & 0x01))
-        {
-            continue;
+static unsigned char keypad_digit(unsigned char sc)
+{
+    switch (sc) {
+    case 0x47: return '7'; case 0x48: return '8';
+    case 0x49: return '9'; case 0x4B: return '4';
+    case 0x4C: return '5'; case 0x4D: return '6';
+    case 0x4F: return '1'; case 0x50: return '2';
+    case 0x51: return '3'; case 0x52: return '0';
+    case 0x53: return '.';
+    default: return 0;
+    }
+}
+
+static void modifier(unsigned short bit, int pressed)
+{
+    if (pressed) modifiers |= bit;
+    else modifiers &= (unsigned short)~bit;
+}
+
+int keyboard_decode_byte(unsigned char byte, key_event *event)
+{
+    static const unsigned char pause_tail[] = {0x1D,0x45,0xE1,0x9D,0xC5};
+
+    if (pause_pos) {
+        if (byte != pause_tail[pause_pos - 1]) {
+            pause_pos = 0;
+            return 0;
         }
+        if (pause_pos++ != sizeof pause_tail) return 0;
+        pause_pos = 0;
+        *event = (key_event){KEY_PAUSE,0,0x45,1,1,modifiers};
+        return 1; /* Pause has no normal break sequence. */
+    }
 
-        scancode = inb(KEYBOARD_DATA_PORT);
+    if (byte == 0xE1) {
+        extended_prefix = 0;
+        pause_pos = 1;
+        return 0;
+    }
+    if (byte == 0xE0) {
+        extended_prefix = 1;
+        return 0;
+    }
 
-        /* Ignore key releases */
-        if (scancode & 0x80)
-        {
-            if (scancode == 0xAA || scancode == 0xB6)
-            {
-                shift_pressed = 0;
+    unsigned char ext = extended_prefix;
+    extended_prefix = 0;
+    unsigned char sc = byte & 0x7F;
+    unsigned char pressed = !(byte & 0x80);
+
+    /* Print Screen fake Shift bytes are not actual modifier events. */
+    if (ext && (sc == 0x2A || sc == 0x36)) return 0;
+
+    unsigned index = sc + (ext ? 128u : 0u);
+    unsigned char was_down = down[index];
+    down[index] = pressed;
+
+    key_code key = KEY_UNKNOWN;
+    unsigned char ch = 0;
+
+    if (ext) {
+        switch (sc) {
+        case 0x1C: key = KEY_ENTER; break;
+        case 0x1D: key = KEY_RCTRL; modifier(MOD_RCTRL, pressed); break;
+        case 0x35: key = KEY_CHAR; ch = '/'; break;
+        case 0x37: key = KEY_PRINT_SCREEN; break;
+        case 0x38: key = KEY_RALT; modifier(MOD_RALT, pressed); break;
+        case 0x46: key = KEY_PAUSE; break;
+        case 0x5B: key = KEY_LMETA; break;
+        case 0x5C: key = KEY_RMETA; break;
+        case 0x5D: key = KEY_MENU; break;
+        default: key = navigation(sc); break;
+        }
+    } else {
+        switch (sc) {
+        case 0x01: key = KEY_ESCAPE; break;
+        case 0x0E: key = KEY_BACKSPACE; break;
+        case 0x0F: key = KEY_TAB; break;
+        case 0x1C: key = KEY_ENTER; break;
+        case 0x1D: key = KEY_LCTRL; modifier(MOD_LCTRL, pressed); break;
+        case 0x2A: key = KEY_LSHIFT; modifier(MOD_LSHIFT, pressed); break;
+        case 0x36: key = KEY_RSHIFT; modifier(MOD_RSHIFT, pressed); break;
+        case 0x38: key = KEY_LALT; modifier(MOD_LALT, pressed); break;
+        case 0x3A:
+            key = KEY_CAPS_LOCK;
+            if (pressed && !was_down) { modifiers ^= MOD_CAPS; led_dirty = 1; }
+            break;
+        case 0x45:
+            key = KEY_NUM_LOCK;
+            if (pressed && !was_down) { modifiers ^= MOD_NUM; led_dirty = 1; }
+            break;
+        case 0x46:
+            key = KEY_SCROLL_LOCK;
+            if (pressed && !was_down) { modifiers ^= MOD_SCROLL; led_dirty = 1; }
+            break;
+        case 0x37: key = KEY_CHAR; ch = '*'; break;
+        case 0x4A: key = KEY_CHAR; ch = '-'; break;
+        case 0x4E: key = KEY_CHAR; ch = '+'; break;
+        case 0x57: key = KEY_F11; break;
+        case 0x58: key = KEY_F12; break;
+        default:
+            if (sc >= 0x3B && sc <= 0x44) {
+                key = (key_code)(KEY_F1 + sc - 0x3B);
+            } else if (keypad_digit(sc)) {
+                int numeric = !!(modifiers & MOD_NUM) ^ !!(modifiers & MOD_SHIFT);
+                if (numeric) { key = KEY_CHAR; ch = keypad_digit(sc); }
+                else key = navigation(sc);
+            } else if (normal[sc]) {
+                key = KEY_CHAR;
+                ch = (unsigned char)normal[sc];
+                int shift = !!(modifiers & MOD_SHIFT);
+                if (ch >= 'a' && ch <= 'z') {
+                    if (shift ^ !!(modifiers & MOD_CAPS)) ch -= 'a' - 'A';
+                } else if (shift && shifted[sc]) {
+                    ch = (unsigned char)shifted[sc];
+                }
             }
-
-            continue;
+            break;
         }
+    }
 
-        /* Shift */
-        if (scancode == 0x2A || scancode == 0x36)
-        {
-            shift_pressed = 1;
-            continue;
-        }
+    *event = (key_event){key, pressed ? ch : 0, sc, ext, pressed, modifiers};
+    return key != KEY_UNKNOWN;
+}
 
-        /* Caps Lock */
-        if (scancode == 0x3A)
-        {
-            caps_lock = !caps_lock;
-            continue;
-        }
-
-        /* Num Lock */
-        if (scancode == 0x45)
-        {
-            num_lock = !num_lock;
-            keyboard_set_num_lock_led(num_lock);
-            continue;
-        }
-
-        /* Backspace */
-        if (scancode == 0x0E)
-        {
-            terminal_backspace();
-            continue;
-        }
-
-        /* Tab */
-        if (scancode == 0x0F)
-        {
-            terminal_tab();
-            continue;
-        }
-
-        switch (scancode)
-        {
-            /* Letters */
-            case 0x1E: return (shift_pressed ^ caps_lock) ? 'A' : 'a';
-            case 0x30: return (shift_pressed ^ caps_lock) ? 'B' : 'b';
-            case 0x2E: return (shift_pressed ^ caps_lock) ? 'C' : 'c';
-            case 0x20: return (shift_pressed ^ caps_lock) ? 'D' : 'd';
-            case 0x12: return (shift_pressed ^ caps_lock) ? 'E' : 'e';
-            case 0x21: return (shift_pressed ^ caps_lock) ? 'F' : 'f';
-            case 0x22: return (shift_pressed ^ caps_lock) ? 'G' : 'g';
-            case 0x23: return (shift_pressed ^ caps_lock) ? 'H' : 'h';
-            case 0x17: return (shift_pressed ^ caps_lock) ? 'I' : 'i';
-            case 0x24: return (shift_pressed ^ caps_lock) ? 'J' : 'j';
-            case 0x25: return (shift_pressed ^ caps_lock) ? 'K' : 'k';
-            case 0x26: return (shift_pressed ^ caps_lock) ? 'L' : 'l';
-            case 0x32: return (shift_pressed ^ caps_lock) ? 'M' : 'm';
-            case 0x31: return (shift_pressed ^ caps_lock) ? 'N' : 'n';
-            case 0x18: return (shift_pressed ^ caps_lock) ? 'O' : 'o';
-            case 0x19: return (shift_pressed ^ caps_lock) ? 'P' : 'p';
-            case 0x10: return (shift_pressed ^ caps_lock) ? 'Q' : 'q';
-            case 0x13: return (shift_pressed ^ caps_lock) ? 'R' : 'r';
-            case 0x1F: return (shift_pressed ^ caps_lock) ? 'S' : 's';
-            case 0x14: return (shift_pressed ^ caps_lock) ? 'T' : 't';
-            case 0x16: return (shift_pressed ^ caps_lock) ? 'U' : 'u';
-            case 0x2F: return (shift_pressed ^ caps_lock) ? 'V' : 'v';
-            case 0x11: return (shift_pressed ^ caps_lock) ? 'W' : 'w';
-            case 0x2D: return (shift_pressed ^ caps_lock) ? 'X' : 'x';
-            case 0x15: return (shift_pressed ^ caps_lock) ? 'Y' : 'y';
-            case 0x2C: return (shift_pressed ^ caps_lock) ? 'Z' : 'z';
-
-            /* Number row */
-            case 0x02: return shift_pressed ? '!' : '1';
-            case 0x03: return shift_pressed ? '@' : '2';
-            case 0x04: return shift_pressed ? '#' : '3';
-            case 0x05: return shift_pressed ? '$' : '4';
-            case 0x06: return shift_pressed ? '%' : '5';
-            case 0x07: return shift_pressed ? '^' : '6';
-            case 0x08: return shift_pressed ? '&' : '7';
-            case 0x09: return shift_pressed ? '*' : '8';
-            case 0x0A: return shift_pressed ? '(' : '9';
-            case 0x0B: return shift_pressed ? ')' : '0';
-
-            /* Symbols */
-            case 0x29: return shift_pressed ? '~' : '`';
-            case 0x0C: return shift_pressed ? '_' : '-';
-            case 0x0D: return shift_pressed ? '+' : '=';
-            case 0x1A: return shift_pressed ? '{' : '[';
-            case 0x1B: return shift_pressed ? '}' : ']';
-            case 0x2B: return shift_pressed ? '|' : '\\';
-            case 0x27: return shift_pressed ? ':' : ';';
-            case 0x28: return shift_pressed ? '"' : '\'';
-            case 0x33: return shift_pressed ? '<' : ',';
-            case 0x34: return shift_pressed ? '>' : '.';
-            case 0x35: return shift_pressed ? '?' : '/';
-
-            /* Numpad */
-            case 0x52: return num_lock ? '0' : 0;
-            case 0x4F: return num_lock ? '1' : 0;
-            case 0x50: return num_lock ? '2' : 0;
-            case 0x51: return num_lock ? '3' : 0;
-            case 0x4B: return num_lock ? '4' : 0;
-            case 0x4C: return num_lock ? '5' : 0;
-            case 0x4D: return num_lock ? '6' : 0;
-            case 0x47: return num_lock ? '7' : 0;
-            case 0x48: return num_lock ? '8' : 0;
-            case 0x49: return num_lock ? '9' : 0;
-            case 0x53: return num_lock ? '.' : 0;
-
-            /* Numpad operators */
-            case 0x37: return '*';
-            case 0x4A: return '-';
-            case 0x4E: return '+';
-
-            /* Space */
-            case 0x39:
-                return ' ';
-
-            /* Enter */
-            case 0x1C:
-                return '\n';
-
-            default:
-                break;
-        }
+key_event keyboard_read_event(void)
+{
+    key_event event;
+    for (;;) {
+        unsigned char status = io_in8(STATUS_PORT);
+        led_service(status);
+        if (!(status & 1)) continue;
+        unsigned char byte = io_in8(DATA_PORT);
+        /* Ignore auxiliary-device bytes and controller errors. */
+        if (status & 0xE0) continue;
+        if (led_response(byte)) continue;
+        if (keyboard_decode_byte(byte, &event)) return event;
     }
 }

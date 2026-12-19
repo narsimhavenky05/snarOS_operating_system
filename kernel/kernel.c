@@ -1,18 +1,12 @@
 #include "terminal.h"
 #include "keyboard.h"
+#include "input.h"
 
 void kernel_main(void)
 {
     terminal_initialize();
     keyboard_initialize();
+    input_initialize();
 
-    terminal_write("Welcome to snarOS!\n");
-    terminal_write("Keyboard driver initialized.\n");
-    terminal_write("Type something: ");
-
-    while (1)
-    {
-        char c = keyboard_getchar();
-        terminal_putchar(c);
-    }
+    for (;;) input_handle_event(keyboard_read_event());
 }
