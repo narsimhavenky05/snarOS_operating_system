@@ -34,7 +34,7 @@ ASM_OBJECTS = $(patsubst kernel/%.asm,$(BUILD)/%.o,$(ASM_SOURCES))
 KERNEL_OBJECTS = $(BUILD)/entry.o $(ASM_OBJECTS) $(C_OBJECTS)
 DEPENDENCIES = $(C_OBJECTS:.o=.d)
 
-.PHONY: all run clean rebuild info test-ud test-de test-gp
+.PHONY: all run clean rebuild info test-ud test-de test-gp test-pf test-wp
 
 all: $(BUILD)/snarOS.img
 
@@ -107,6 +107,12 @@ test-de:
 
 test-gp:
 	$(MAKE) run BUILD=build/test-gp EXCEPTION_TEST=3
+
+test-pf:
+	$(MAKE) run BUILD=build/test-pf EXCEPTION_TEST=4
+
+test-wp:
+	$(MAKE) run BUILD=build/test-wp EXCEPTION_TEST=5
 
 clean:
 	rm -rf $(BUILD)

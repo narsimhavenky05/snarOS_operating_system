@@ -5,6 +5,7 @@
 #include "pic.h"
 #include "timer.h"
 #include "pmm.h"
+#include "vmm.h"
 
 #define REFRESH_MS 250u
 
@@ -12,12 +13,16 @@ void kernel_main(void)
 {
     terminal_initialize();
     interrupts_initialize();
-    interrupts_run_configured_test();
     const boot_memory_map *map = (const boot_memory_map *)BOOT_MAP_ADDRESS;
     if (!pmm_initialize(map))
         interrupts_panic("Invalid E820 memory map or no usable frames");
     if (!pmm_self_test())
         interrupts_panic("Physical memory allocator self-test failed");
+    if (!vmm_initialize())
+        interrupts_panic("Failed to enable paging and supervisor write protection");
+    if (!vmm_self_test())
+        interrupts_panic("Virtual memory self-test failed");
+    interrupts_run_configured_test();
     pic_initialize();
     keyboard_initialize();
 

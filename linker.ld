@@ -26,7 +26,10 @@ SECTIONS
         *(.rodata.*)
     } :text
 
-    .data ALIGN(4096) :
+    . = ALIGN(4096);
+    __kernel_ro_end = .;
+
+    .data :
     {
         *(.data)
         *(.data.*)
@@ -34,7 +37,7 @@ SECTIONS
 
     __kernel_file_end = .;
 
-    .bss ALIGN(16) (NOLOAD) :
+    .bss ALIGN(4096) (NOLOAD) :
     {
         __bss_start = .;
         *(.bss)

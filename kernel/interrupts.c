@@ -2,6 +2,7 @@
 #include "pic.h"
 #include "keyboard.h"
 #include "timer.h"
+#include "vmm.h"
 #include <stddef.h>
 
 #define IDT_COUNT 256u
@@ -11,7 +12,7 @@
 #ifndef SNAROS_EXCEPTION_TEST
 #define SNAROS_EXCEPTION_TEST 0
 #endif
-#if SNAROS_EXCEPTION_TEST < 0 || SNAROS_EXCEPTION_TEST > 3
+#if SNAROS_EXCEPTION_TEST < 0 || SNAROS_EXCEPTION_TEST > 5
 #error Invalid SNAROS_EXCEPTION_TEST
 #endif
 
@@ -146,6 +147,12 @@ static __attribute__((noreturn)) void panic_exception(const interrupt_frame *f)
         __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
         field("CR2=", cr2);
         panic_text("\n");
+        panic_text((f->error_code & 1u) ? "Protection violation" : "Page not present");
+        panic_text((f->error_code & 2u) ? " | write" : " | read");
+        panic_text((f->error_code & 4u) ? " | user" : " | supervisor");
+        if (f->error_code & 8u) panic_text(" | reserved bit");
+        if (f->error_code & 16u) panic_text(" | instruction fetch");
+        panic_text("\n");
     }
 
     panic_text("\nFatal exception. CPU halted; restart QEMU to recover.\n");
@@ -213,6 +220,15 @@ void interrupts_run_configured_test(void)
 #elif SNAROS_EXCEPTION_TEST == 3
     exception_test_gp();
     interrupts_panic("General protection test unexpectedly returned");
+#elif SNAROS_EXCEPTION_TEST == 4
+    /* Unmapped null page: use inline asm, not undefined C null dereference. */
+    __asm__ volatile ("movl (%0), %%eax" : : "r"(0u) : "eax", "memory");
+    interrupts_panic("Not-present page fault test unexpectedly returned");
+#elif SNAROS_EXCEPTION_TEST == 5
+    if (!vmm_alloc_page_at(VMM_BASE, 0))
+        interrupts_panic("Could not prepare read-only page fault test");
+    __asm__ volatile ("movl $0x12345678, (%0)" : : "r"(VMM_BASE) : "memory");
+    interrupts_panic("Write protection fault test unexpectedly returned");
 #endif
 }
 

@@ -146,6 +146,7 @@ static void render(void)
     row_number(2, &c, pmm_total_frames() / 256u);
     row_text(2, &c, " MiB | Free frames=");
     row_number(2, &c, pmm_free_frames());
+    row_text(2, &c, " | VMM OK");
     terminal_set_color(15, 0);
     for (int r = EDIT_TOP; r < VGA_HEIGHT - 1; ++r) fill_row(r);
 
