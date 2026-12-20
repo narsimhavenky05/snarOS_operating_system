@@ -2,12 +2,13 @@
 #include "terminal.h"
 #include "timer.h"
 #include "pmm.h"
+#include "heap.h"
 
 #define CAPACITY 4096u
 #define EDIT_TOP 3
 #define EDIT_ROWS (VGA_HEIGHT - EDIT_TOP - 1)
 
-static char buffer[CAPACITY + 1];
+static char *buffer;
 static unsigned length, cursor;
 static int viewport, preferred_column, overwrite, full;
 static unsigned short mods;
@@ -137,6 +138,15 @@ static void render(void)
     terminal_set_color(15, 1);
     fill_row(1);
     row_text(1, &c, "Arrows: move  Home/End  Ins/Del  PgUp/PgDn  Ctrl+A/E/U/K/L");
+    heap_stats hs;
+    int heap_ok = heap_get_stats(&hs);
+    if (heap_ok) {
+        row_text(1, &c, " H=");
+        row_number(1, &c, hs.requested_bytes);
+        row_text(1, &c, "/");
+        row_number(1, &c, hs.mapped_bytes);
+        row_text(1, &c, "B");
+    }
 
     c = 0;
     fill_row(2);
@@ -146,7 +156,7 @@ static void render(void)
     row_number(2, &c, pmm_total_frames() / 256u);
     row_text(2, &c, " MiB | Free frames=");
     row_number(2, &c, pmm_free_frames());
-    row_text(2, &c, " | VMM OK");
+    row_text(2, &c, heap_ok ? " | VMM OK | HEAP OK" : " | VMM OK | HEAP ERR");
     terminal_set_color(15, 0);
     for (int r = EDIT_TOP; r < VGA_HEIGHT - 1; ++r) fill_row(r);
 
@@ -182,8 +192,10 @@ static void render(void)
     terminal_set_cursor(EDIT_TOP + p.row - viewport, p.col);
 }
 
-void input_initialize(void)
+int input_initialize(void)
 {
+    if (!buffer) buffer = kcalloc(CAPACITY + 1u, 1);
+    if (!buffer) return 0;
     length = cursor = 0;
     buffer[0] = '\0';
     viewport = 0;
@@ -192,6 +204,7 @@ void input_initialize(void)
     mods = 0;
     last_action = "Ready";
     render();
+    return 1;
 }
 
 void input_handle_event(key_event e)

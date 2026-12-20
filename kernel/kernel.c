@@ -6,6 +6,7 @@
 #include "timer.h"
 #include "pmm.h"
 #include "vmm.h"
+#include "heap.h"
 
 #define REFRESH_MS 250u
 
@@ -22,6 +23,8 @@ void kernel_main(void)
         interrupts_panic("Failed to enable paging and supervisor write protection");
     if (!vmm_self_test())
         interrupts_panic("Virtual memory self-test failed");
+    if (!heap_initialize() || !heap_self_test())
+        interrupts_panic("Kernel heap initialization or self-test failed");
     interrupts_run_configured_test();
     pic_initialize();
     keyboard_initialize();
@@ -35,7 +38,8 @@ void kernel_main(void)
     if (pic_get_mask() != 0xFFFCu)
         interrupts_panic("Unexpected PIC interrupt mask");
 
-    input_initialize();
+    if (!input_initialize())
+        interrupts_panic("Cannot allocate editor buffer from kernel heap");
     interrupts_enable();
 
     unsigned int refresh = timer_deadline_after_ms(REFRESH_MS);

@@ -151,9 +151,19 @@ int vmm_translate(unsigned int va, unsigned int *physical)
     return 1;
 }
 
+static int in_general(unsigned int va)
+{
+    return in_arena(va) && va < VMM_GENERAL_LIMIT;
+}
+
+static int in_heap(unsigned int va)
+{
+    return in_arena(va) && va >= VMM_HEAP_BASE;
+}
+
 int vmm_protect_page(unsigned int va, int writable)
 {
-    if (!ready || !in_arena(va)) return 0;
+    if (!ready || !in_general(va)) return 0;
     volatile unsigned int *entry = entry_for(va);
     if (!entry || !(*entry & PRESENT)) return 0;
     if (writable) *entry |= WRITABLE;
@@ -162,7 +172,7 @@ int vmm_protect_page(unsigned int va, int writable)
     return 1;
 }
 
-int vmm_alloc_page_at(unsigned int va, int writable)
+static int map_page(unsigned int va, int writable)
 {
     if (!ready || !in_arena(va)) return 0;
     volatile unsigned int *entry = entry_for(va);
@@ -176,24 +186,51 @@ int vmm_alloc_page_at(unsigned int va, int writable)
     invalidate(va);
     volatile unsigned int *page = (volatile unsigned int *)(__UINTPTR_TYPE__)va;
     for (unsigned int i = 0; i < ENTRIES; ++i) page[i] = 0;
-    if (!writable) (void)vmm_protect_page(va, 0);
+    if (!writable) {
+        *entry &= ~WRITABLE;
+        invalidate(va);
+    }
     ++allocated_pages;
+    return 1;
+}
+
+int vmm_alloc_page_at(unsigned int va, int writable)
+{
+    if (!in_general(va) || !map_page(va, writable)) return 0;
     if (hint == va) hint += VMM_PAGE_SIZE;
     return 1;
 }
 
+int vmm_heap_available(void)
+{
+    if (!ready) return 0;
+    for (unsigned int va = VMM_HEAP_BASE; va < VMM_LIMIT; va += VMM_PAGE_SIZE) {
+        volatile unsigned int *entry = entry_for(va);
+        if (!entry || (*entry & PRESENT)) return 0;
+    }
+    return 1;
+}
+
+int vmm_heap_map_page(unsigned int va)
+{
+    return in_heap(va) && map_page(va, 1);
+}
+
 unsigned int vmm_alloc_page(void)
 {
-    if (!ready || allocated_pages == VMM_CAPACITY) return 0;
-    for (unsigned int va = hint; va < VMM_LIMIT; va += VMM_PAGE_SIZE) {
+    if (!ready) return 0;
+    for (unsigned int va = hint; va < VMM_GENERAL_LIMIT; va += VMM_PAGE_SIZE) {
         volatile unsigned int *entry = entry_for(va);
-        if (entry && !(*entry & PRESENT))
-            return vmm_alloc_page_at(va, 1) ? va : 0u;
+        if (entry && !(*entry & PRESENT)) {
+            if (!vmm_alloc_page_at(va, 1)) return 0;
+            hint = va + VMM_PAGE_SIZE;
+            return va;
+        }
     }
     return 0;
 }
 
-int vmm_free_page(unsigned int va)
+static int unmap_page(unsigned int va)
 {
     if (!ready || !in_arena(va)) return 0;
     volatile unsigned int *entry = entry_for(va);
@@ -204,8 +241,19 @@ int vmm_free_page(unsigned int va)
     *entry = 0;
     invalidate(va);
     --allocated_pages;
-    if (va < hint) hint = va;
     return pmm_free_frame(pa);
+}
+
+int vmm_free_page(unsigned int va)
+{
+    if (!in_general(va) || !unmap_page(va)) return 0;
+    if (va < hint) hint = va;
+    return 1;
+}
+
+int vmm_heap_unmap_page(unsigned int va)
+{
+    return in_heap(va) && unmap_page(va);
 }
 
 unsigned int vmm_allocated_pages(void) { return allocated_pages; }
@@ -222,7 +270,8 @@ int vmm_self_test(void)
         !vmm_translate(0x8FFFCu, &pa) || pa != 0x8FFFCu ||
         !vmm_translate(0xB8000u, &pa) || pa != 0xB8000u ||
         vmm_alloc_page_at(va + 1u, 1) || vmm_alloc_page_at(0x10000u, 1) ||
-        vmm_free_page(0x10000u))
+        vmm_free_page(0x10000u) || vmm_alloc_page_at(VMM_HEAP_BASE, 1) ||
+        vmm_heap_map_page(VMM_BASE) || vmm_protect_page(VMM_HEAP_BASE, 0))
         return 0;
 
     if (vmm_alloc_page() != va || !vmm_alloc_page_at(vb, 1) ||
