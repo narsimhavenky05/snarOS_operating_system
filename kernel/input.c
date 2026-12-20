@@ -1,9 +1,10 @@
 #include "input.h"
 #include "terminal.h"
 #include "timer.h"
+#include "pmm.h"
 
 #define CAPACITY 4096u
-#define EDIT_TOP 2
+#define EDIT_TOP 3
 #define EDIT_ROWS (VGA_HEIGHT - EDIT_TOP - 1)
 
 static char buffer[CAPACITY + 1];
@@ -137,6 +138,14 @@ static void render(void)
     fill_row(1);
     row_text(1, &c, "Arrows: move  Home/End  Ins/Del  PgUp/PgDn  Ctrl+A/E/U/K/L");
 
+    c = 0;
+    fill_row(2);
+    row_text(2, &c, "E820=");
+    row_number(2, &c, pmm_map_entries());
+    row_text(2, &c, " | PMM OK | Usable=");
+    row_number(2, &c, pmm_total_frames() / 256u);
+    row_text(2, &c, " MiB | Free frames=");
+    row_number(2, &c, pmm_free_frames());
     terminal_set_color(15, 0);
     for (int r = EDIT_TOP; r < VGA_HEIGHT - 1; ++r) fill_row(r);
 

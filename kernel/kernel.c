@@ -4,6 +4,7 @@
 #include "interrupts.h"
 #include "pic.h"
 #include "timer.h"
+#include "pmm.h"
 
 #define REFRESH_MS 250u
 
@@ -12,6 +13,11 @@ void kernel_main(void)
     terminal_initialize();
     interrupts_initialize();
     interrupts_run_configured_test();
+    const boot_memory_map *map = (const boot_memory_map *)BOOT_MAP_ADDRESS;
+    if (!pmm_initialize(map))
+        interrupts_panic("Invalid E820 memory map or no usable frames");
+    if (!pmm_self_test())
+        interrupts_panic("Physical memory allocator self-test failed");
     pic_initialize();
     keyboard_initialize();
 

@@ -9,7 +9,7 @@ PHDRS
 
 SECTIONS
 {
-    . = 0x1000;
+    . = 0x10000;
 
     __kernel_start = .;
 
@@ -52,11 +52,8 @@ SECTIONS
         *(.eh_frame*)
     }
 
-    ASSERT(__kernel_file_end <= 0x7C00,
-           "Kernel binary overlaps bootloader")
-
-    /* The live GDT is still inside the boot sector. Do not let the BSS
-       overwrite it before interrupt gates use the code selector. */
-    ASSERT(__kernel_end <= 0x7C00,
-           "Kernel memory overlaps live bootloader/GDT; relocate GDT and kernel before growth")
+    ASSERT(__kernel_file_end <= 0x80000,
+           "Kernel image exceeds BIOS load window")
+    ASSERT(__kernel_end <= 0x80000,
+           "Kernel and BSS exceed reserved conventional-memory window")
 }
