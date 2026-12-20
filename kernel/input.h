@@ -4,6 +4,8 @@
 #include "keyboard.h"
 
 void input_initialize(void);
+/* Foreground-only refresh; preserves editor buffer and cursor. */
+void input_refresh_metrics(void);
 void input_handle_event(key_event event);
 
 #endif

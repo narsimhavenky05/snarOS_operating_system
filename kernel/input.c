@@ -1,5 +1,6 @@
 #include "input.h"
 #include "terminal.h"
+#include "timer.h"
 
 #define CAPACITY 4096u
 #define EDIT_TOP 2
@@ -107,20 +108,32 @@ static void row_number(int r, int *c, unsigned n)
     while (i && *c < VGA_WIDTH) terminal_put_cell(r, (*c)++, digits[--i]);
 }
 
+void input_refresh_metrics(void)
+{
+    unsigned int ticks = timer_ticks();
+    int c = 0;
+    terminal_set_color(15, 1);
+    fill_row(0);
+    row_text(0, &c, " snarOS | IDT OK | TICK=");
+    row_number(0, &c, ticks);
+    row_text(0, &c, " UP=");
+    row_number(0, &c, ticks / TIMER_HZ);
+    row_text(0, &c, "s IRQ1=");
+    row_number(0, &c, keyboard_irq_count());
+    row_text(0, &c, " DROP=");
+    row_number(0, &c, keyboard_events_dropped());
+    terminal_set_color(15, 0);
+}
+
 static void render(void)
 {
     position p = locate(cursor);
     if (p.row < viewport) viewport = p.row;
     if (p.row >= viewport + EDIT_ROWS) viewport = p.row - EDIT_ROWS + 1;
 
+    input_refresh_metrics();
     int c = 0;
     terminal_set_color(15, 1);
-    fill_row(0);
-    row_text(0, &c, " snarOS | Editor | IDT/INT3 OK | IRQ1=");
-    row_number(0, &c, keyboard_irq_count());
-    row_text(0, &c, " DROP=");
-    row_number(0, &c, keyboard_events_dropped());
-    c = 0;
     fill_row(1);
     row_text(1, &c, "Arrows: move  Home/End  Ins/Del  PgUp/PgDn  Ctrl+A/E/U/K/L");
 

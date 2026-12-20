@@ -37,8 +37,9 @@ int keyboard_enable_irq(void);
 void keyboard_irq_handler(void);
 unsigned int keyboard_irq_count(void);
 unsigned int keyboard_events_dropped(void);
-/* Foreground-only blocking read; requires initialized and enabled IRQ1. */
-key_event keyboard_read_event(void);
+/* Foreground-only wait with IRQ0 and IRQ1 enabled.
+ * Returns 1 for an event, 0 when the tick deadline is reached. */
+int keyboard_wait_event(key_event *event, unsigned int deadline);
 
 /* Pure decoder: returns 1 when a complete key event was produced. */
 int keyboard_decode_byte(unsigned char byte, key_event *event);

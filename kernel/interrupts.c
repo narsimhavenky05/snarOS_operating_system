@@ -1,6 +1,7 @@
 #include "interrupts.h"
 #include "pic.h"
 #include "keyboard.h"
+#include "timer.h"
 #include <stddef.h>
 
 #define IDT_COUNT 256u
@@ -162,7 +163,8 @@ void interrupt_dispatch(const interrupt_frame *frame)
         unsigned int irq = frame->vector - PIC_IRQ_BASE;
         if (!pic_begin_irq(irq)) return;
 
-        if (irq == 1u) keyboard_irq_handler();
+        if (irq == 0u) timer_irq_handler();
+        else if (irq == 1u) keyboard_irq_handler();
         else pic_mask_irq(irq); /* No handler registered yet. Prevent storms. */
 
         pic_end_irq(irq);

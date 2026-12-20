@@ -1,9 +1,10 @@
 #include "keyboard.h"
 #include "io.h"
+#include "timer.h"
 
 #define DATA_PORT 0x60
 #define STATUS_PORT 0x64
-#define LED_BUDGET 100000u
+#define LED_TIMEOUT_MS 100u
 #define CONTROLLER_BUDGET 100000u
 #define QUEUE_SIZE 64u
 #define QUEUE_MASK (QUEUE_SIZE - 1u)
@@ -38,7 +39,7 @@ static unsigned short modifiers;
 static unsigned char down[256];
 static unsigned char extended_prefix, pause_pos;
 static unsigned char led_dirty, led_mask, led_retries;
-static unsigned int led_budget;
+static unsigned int led_deadline;
 
 enum led_state {
     LED_IDLE, LED_SEND_COMMAND, LED_WAIT_COMMAND,
@@ -50,7 +51,7 @@ static enum led_state led_state;
 static void led_step(enum led_state state)
 {
     led_state = state;
-    led_budget = LED_BUDGET;
+    led_deadline = timer_deadline_after_ms(LED_TIMEOUT_MS);
 }
 
 static unsigned char desired_leds(void)
@@ -60,9 +61,8 @@ static unsigned char desired_leds(void)
          | ((modifiers & MOD_CAPS) ? 4 : 0);
 }
 
-/* Non-blocking LED transaction: input polling continues during ACK waits.
- * The budget counts polls, not milliseconds (PIT is not implemented yet).
- */
+/* Non-blocking LED transaction: IRQ0 wakes the foreground for timeouts
+ * and IRQ1 delivers ACKs. Each protocol step has a ~100 ms deadline. */
 static void led_service(unsigned char status)
 {
     if (led_state == LED_IDLE) {
@@ -73,11 +73,10 @@ static void led_service(unsigned char status)
         led_step(LED_SEND_COMMAND);
     }
 
-    if (led_budget == 0) {
+    if (timer_deadline_reached(timer_ticks(), led_deadline)) {
         led_state = LED_IDLE;
         return;
     }
-    --led_budget;
 
     if (status & 3) return;
 
@@ -122,7 +121,7 @@ void keyboard_initialize(void)
     for (unsigned i = 0; i < sizeof down; ++i) down[i] = 0;
     led_state = LED_IDLE;
     led_dirty = 1;
-    led_budget = led_retries = led_mask = 0;
+    led_deadline = led_retries = led_mask = 0;
 }
 
 static key_code navigation(unsigned char sc)
@@ -361,9 +360,8 @@ void keyboard_irq_handler(void)
     if (keyboard_decode_byte(byte, &event)) queue_push(event);
 }
 
-key_event keyboard_read_event(void)
+int keyboard_wait_event(key_event *event, unsigned int deadline)
 {
-    key_event event;
     for (;;) {
         /* Queue and LED state share one critical section with IRQ1. */
         __asm__ volatile ("cli" ::: "memory");
@@ -371,21 +369,17 @@ key_event keyboard_read_event(void)
         if (led_dirty || led_state != LED_IDLE)
             led_service(io_in8(STATUS_PORT));
 
-        if (queue_pop(&event)) {
+        if (queue_pop(event)) {
             __asm__ volatile ("sti" ::: "memory");
-            return event;
+            return 1;
+        }
+        if (timer_deadline_reached(timer_ticks(), deadline)) {
+            __asm__ volatile ("sti" ::: "memory");
+            return 0;
         }
 
-        if (led_dirty || led_state != LED_IDLE) {
-            /* Without PIT, bounded polling is needed only for LED
-             * command timeout progress. Input bytes still arrive by IRQ.
-             */
-            __asm__ volatile ("sti; pause" ::: "memory");
-        } else {
-            /* STI's interrupt shadow makes this empty-check/sleep
-             * sequence safe from losing an IRQ between STI and HLT.
-             */
-            __asm__ volatile ("sti; hlt" ::: "memory");
-        }
+        /* IRQ0 wakes idle waits even during an LED transaction.
+         * STI's interrupt shadow protects the empty-check/sleep sequence. */
+        __asm__ volatile ("sti; hlt" ::: "memory");
     }
 }
