@@ -1,4 +1,3 @@
-
 ENTRY(_start)
 
 PHDRS
@@ -38,11 +37,9 @@ SECTIONS
     .bss ALIGN(16) (NOLOAD) :
     {
         __bss_start = .;
-
         *(.bss)
         *(.bss.*)
         *(COMMON)
-
         __bss_end = .;
     } :data
 
@@ -58,6 +55,8 @@ SECTIONS
     ASSERT(__kernel_file_end <= 0x7C00,
            "Kernel binary overlaps bootloader")
 
-    ASSERT(__kernel_end <= 0x80000,
-           "Kernel memory exceeds reserved region")
+    /* The live GDT is still inside the boot sector. Do not let the BSS
+       overwrite it before interrupt gates use the code selector. */
+    ASSERT(__kernel_end <= 0x7C00,
+           "Kernel memory overlaps live bootloader/GDT; relocate GDT and kernel before growth")
 }

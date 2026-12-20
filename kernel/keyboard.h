@@ -32,6 +32,12 @@ typedef struct {
 } key_event;
 
 void keyboard_initialize(void);
+/* Configure the existing QEMU PS/2 controller with CPU/PIC IRQs masked. */
+int keyboard_enable_irq(void);
+void keyboard_irq_handler(void);
+unsigned int keyboard_irq_count(void);
+unsigned int keyboard_events_dropped(void);
+/* Foreground-only blocking read; requires initialized and enabled IRQ1. */
 key_event keyboard_read_event(void);
 
 /* Pure decoder: returns 1 when a complete key event was produced. */

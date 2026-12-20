@@ -4,6 +4,14 @@
 #define DATA_PORT 0x60
 #define STATUS_PORT 0x64
 #define LED_BUDGET 100000u
+#define CONTROLLER_BUDGET 100000u
+#define QUEUE_SIZE 64u
+#define QUEUE_MASK (QUEUE_SIZE - 1u)
+_Static_assert((QUEUE_SIZE & QUEUE_MASK) == 0, "Queue size must be power of two");
+
+static key_event event_queue[QUEUE_SIZE];
+static volatile unsigned int queue_head, queue_tail;
+static volatile unsigned int irq_count, dropped_count;
 
 static const char normal[128] = {
     [0x02]='1',[0x03]='2',[0x04]='3',[0x05]='4',[0x06]='5',
@@ -108,6 +116,7 @@ static int led_response(unsigned char byte)
 
 void keyboard_initialize(void)
 {
+    queue_head = queue_tail = irq_count = dropped_count = 0;
     modifiers = 0;
     extended_prefix = pause_pos = 0;
     for (unsigned i = 0; i < sizeof down; ++i) down[i] = 0;
@@ -258,17 +267,125 @@ int keyboard_decode_byte(unsigned char byte, key_event *event)
     return key != KEY_UNKNOWN;
 }
 
+/* Controller setup is the only boot-time polling of the data port.
+ * QEMU BIOS already configured the device and its scan-code set.
+ */
+static int controller_wait_input(void)
+{
+    for (unsigned int i = 0; i < CONTROLLER_BUDGET; ++i)
+        if (!(io_in8(STATUS_PORT) & 0x02u)) return 1;
+    return 0;
+}
+
+static int controller_command(unsigned char command)
+{
+    if (!controller_wait_input()) return 0;
+    io_out8(STATUS_PORT, command);
+    return 1;
+}
+
+static int controller_read(unsigned char *value)
+{
+    for (unsigned int i = 0; i < CONTROLLER_BUDGET; ++i) {
+        unsigned char status = io_in8(STATUS_PORT);
+        if (status & 1u) {
+            unsigned char byte = io_in8(DATA_PORT);
+            if (!(status & 0xE0u)) { *value = byte; return 1; }
+        }
+    }
+    return 0;
+}
+
+int keyboard_enable_irq(void)
+{
+    unsigned char config;
+
+    /* Disable both ports temporarily to isolate controller replies. */
+    if (!controller_command(0xAD) || !controller_command(0xA7) ||
+        !controller_wait_input()) return 0;
+
+    unsigned int flushed = 0;
+    while (io_in8(STATUS_PORT) & 1u) {
+        (void)io_in8(DATA_PORT);
+        if (++flushed >= 256u) return 0;
+    }
+
+    if (!controller_command(0x20) || !controller_read(&config)) return 0;
+    /* Enable keyboard IRQ1; disable IRQ12 and auxiliary clock.
+     * Keep firmware's existing scan-code translation setting.
+     * Keep first port disabled until the explicit 0xAE command.
+     */
+    config = (unsigned char)((config | 0x31u) & 0x75u);
+    if (!controller_command(0x60) || !controller_wait_input()) return 0;
+    io_out8(DATA_PORT, config);
+
+    if (!controller_command(0xAE) || !controller_wait_input()) return 0;
+    return 1;
+}
+
+/* Producer runs in IRQ1, consumer runs with IF cleared on a single CPU. */
+static void queue_push(key_event event)
+{
+    unsigned int head = queue_head;
+    if (head - queue_tail >= QUEUE_SIZE) {
+        ++dropped_count;
+        return; /* Drop newest, preserving all already queued events. */
+    }
+    event_queue[head & QUEUE_MASK] = event;
+    queue_head = head + 1u;
+}
+
+static int queue_pop(key_event *event)
+{
+    unsigned int tail = queue_tail;
+    if (tail == queue_head) return 0;
+    *event = event_queue[tail & QUEUE_MASK];
+    queue_tail = tail + 1u;
+    return 1;
+}
+
+unsigned int keyboard_irq_count(void) { return irq_count; }
+unsigned int keyboard_events_dropped(void) { return dropped_count; }
+
+void keyboard_irq_handler(void)
+{
+    ++irq_count;
+    unsigned char status = io_in8(STATUS_PORT);
+    if (!(status & 1u)) return;
+
+    unsigned char byte = io_in8(DATA_PORT);
+    if (status & 0xE0u) return;
+    if (led_response(byte)) return;
+
+    key_event event;
+    if (keyboard_decode_byte(byte, &event)) queue_push(event);
+}
+
 key_event keyboard_read_event(void)
 {
     key_event event;
     for (;;) {
-        unsigned char status = io_in8(STATUS_PORT);
-        led_service(status);
-        if (!(status & 1)) continue;
-        unsigned char byte = io_in8(DATA_PORT);
-        /* Ignore auxiliary-device bytes and controller errors. */
-        if (status & 0xE0) continue;
-        if (led_response(byte)) continue;
-        if (keyboard_decode_byte(byte, &event)) return event;
+        /* Queue and LED state share one critical section with IRQ1. */
+        __asm__ volatile ("cli" ::: "memory");
+
+        if (led_dirty || led_state != LED_IDLE)
+            led_service(io_in8(STATUS_PORT));
+
+        if (queue_pop(&event)) {
+            __asm__ volatile ("sti" ::: "memory");
+            return event;
+        }
+
+        if (led_dirty || led_state != LED_IDLE) {
+            /* Without PIT, bounded polling is needed only for LED
+             * command timeout progress. Input bytes still arrive by IRQ.
+             */
+            __asm__ volatile ("sti; pause" ::: "memory");
+        } else {
+            /* STI's interrupt shadow makes this empty-check/sleep
+             * sequence safe from losing an IRQ between STI and HLT.
+             */
+            __asm__ volatile ("sti; hlt" ::: "memory");
+        }
     }
 }

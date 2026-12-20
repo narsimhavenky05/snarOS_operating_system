@@ -10,6 +10,8 @@ typedef struct {
 } interrupt_frame;
 
 void interrupts_initialize(void);
+void interrupts_enable(void);
+__attribute__((noreturn)) void interrupts_panic(const char *reason);
 void interrupt_dispatch(const interrupt_frame *frame);
 void interrupts_run_configured_test(void);
 

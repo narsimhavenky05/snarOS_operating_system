@@ -1,4 +1,6 @@
 #include "interrupts.h"
+#include "pic.h"
+#include "keyboard.h"
 #include <stddef.h>
 
 #define IDT_COUNT 256u
@@ -110,7 +112,7 @@ static void panic_header(void)
     panic_text("======================================================================\n\n");
 }
 
-static __attribute__((noreturn)) void panic_reason(const char *why)
+__attribute__((noreturn)) void interrupts_panic(const char *why)
 {
     panic_header();
     panic_text(why);
@@ -155,7 +157,18 @@ void interrupt_dispatch(const interrupt_frame *frame)
         ++breakpoint_count;
         return;
     }
-    /* PIC remains disabled until Phase 8. All other vectors are fatal. */
+    if (frame->vector >= PIC_IRQ_BASE &&
+        frame->vector < PIC_IRQ_BASE + PIC_IRQ_COUNT) {
+        unsigned int irq = frame->vector - PIC_IRQ_BASE;
+        if (!pic_begin_irq(irq)) return;
+
+        if (irq == 1u) keyboard_irq_handler();
+        else pic_mask_irq(irq); /* No handler registered yet. Prevent storms. */
+
+        pic_end_irq(irq);
+        return;
+    }
+
     panic_exception(frame);
 }
 
@@ -181,22 +194,27 @@ void interrupts_initialize(void)
     __asm__ volatile ("sidt %0" : "=m"(readback) : : "memory");
 
     if (readback.limit != descriptor.limit || readback.base != descriptor.base)
-        panic_reason("IDTR readback mismatch");
+        interrupts_panic("IDTR readback mismatch");
 
     if (!exception_breakpoint_probe() || breakpoint_count != 1u)
-        panic_reason("Recoverable INT3/register preservation self-test failed");
+        interrupts_panic("Recoverable INT3/register preservation self-test failed");
 }
 
 void interrupts_run_configured_test(void)
 {
 #if SNAROS_EXCEPTION_TEST == 1
     exception_test_ud();
-    panic_reason("Invalid opcode test unexpectedly returned");
+    interrupts_panic("Invalid opcode test unexpectedly returned");
 #elif SNAROS_EXCEPTION_TEST == 2
     exception_test_de();
-    panic_reason("Divide error test unexpectedly returned");
+    interrupts_panic("Divide error test unexpectedly returned");
 #elif SNAROS_EXCEPTION_TEST == 3
     exception_test_gp();
-    panic_reason("General protection test unexpectedly returned");
+    interrupts_panic("General protection test unexpectedly returned");
 #endif
+}
+
+void interrupts_enable(void)
+{
+    __asm__ volatile ("sti" ::: "memory");
 }
