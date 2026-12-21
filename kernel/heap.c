@@ -1,4 +1,5 @@
 #include "heap.h"
+#include "memory_lock.h"
 #include "pmm.h"
 
 #define U32_MAX 0xFFFFFFFFu
@@ -112,8 +113,8 @@ int heap_initialize(void)
     return 1;
 }
 
-int heap_validate(void) { return heap_scan(0, 0); }
-int heap_get_stats(heap_stats *out) { return out && heap_scan(out, 0); }
+static int heap_validate_locked(void) { return heap_scan(0, 0); }
+static int heap_get_stats_locked(heap_stats *out) { return out && heap_scan(out, 0); }
 
 /* Return total span or zero; check before addition/rounding. */
 static unsigned int heap_span_for(unsigned int size)
@@ -179,7 +180,7 @@ static void heap_place(unsigned int a, unsigned int available,
     }
 }
 
-void *kmalloc(unsigned int size)
+static void * kmalloc_locked(unsigned int size)
 {
     unsigned int need = heap_span_for(size), tail;
     if (!need || !heap_scan(0, &tail)) return 0;
@@ -212,7 +213,7 @@ static unsigned int heap_find(const void *ptr)
     return 0;
 }
 
-int kfree(void *ptr)
+static int kfree_locked(void *ptr)
 {
     if (!ptr) return 1;
     unsigned int a = heap_find(ptr);
@@ -236,7 +237,7 @@ int kfree(void *ptr)
     return 1;
 }
 
-void *kcalloc(unsigned int count, unsigned int size)
+static void * kcalloc_locked(unsigned int count, unsigned int size)
 {
     if (!count || !size || count > U32_MAX / size) return 0;
     unsigned int bytes = count * size;
@@ -246,7 +247,7 @@ void *kcalloc(unsigned int count, unsigned int size)
     return p;
 }
 
-void *krealloc(void *ptr, unsigned int size)
+static void * krealloc_locked(void *ptr, unsigned int size)
 {
     if (!ptr) return kmalloc(size);
     if (!size) { (void)kfree(ptr); return 0; }
@@ -271,7 +272,7 @@ void *krealloc(void *ptr, unsigned int size)
     return replacement;
 }
 
-int heap_trim(void)
+static int heap_trim_locked(void)
 {
     heap_stats s;
     if (!heap_get_stats(&s) || s.live_blocks) return 0;
@@ -330,4 +331,61 @@ int heap_self_test(void)
         vmm_translate(HEAP_BASE, &pa))
         return 0;
     return 1;
+}
+
+/* Public, nestable preemption-safe transactions. */
+int heap_validate(void)
+{
+    memory_lock();
+    int result = heap_validate_locked();
+    memory_unlock();
+    return result;
+}
+
+int heap_get_stats(heap_stats *out)
+{
+    memory_lock();
+    int result = heap_get_stats_locked(out);
+    memory_unlock();
+    return result;
+}
+
+void * kmalloc(unsigned int size)
+{
+    memory_lock();
+    void * result = kmalloc_locked(size);
+    memory_unlock();
+    return result;
+}
+
+int kfree(void *ptr)
+{
+    memory_lock();
+    int result = kfree_locked(ptr);
+    memory_unlock();
+    return result;
+}
+
+void * kcalloc(unsigned int count, unsigned int size)
+{
+    memory_lock();
+    void * result = kcalloc_locked(count, size);
+    memory_unlock();
+    return result;
+}
+
+void * krealloc(void *ptr, unsigned int size)
+{
+    memory_lock();
+    void * result = krealloc_locked(ptr, size);
+    memory_unlock();
+    return result;
+}
+
+int heap_trim(void)
+{
+    memory_lock();
+    int result = heap_trim_locked();
+    memory_unlock();
+    return result;
 }

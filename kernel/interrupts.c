@@ -160,23 +160,27 @@ static __attribute__((noreturn)) void panic_exception(const interrupt_frame *f)
     halt_forever();
 }
 
-void interrupt_dispatch(const interrupt_frame *frame)
+interrupt_frame *interrupt_dispatch(interrupt_frame *frame)
 {
     if (frame->vector == 3u) {
         ++breakpoint_count;
-        return;
+        return frame;
     }
+    if (frame->vector == TASK_SCHEDULE_VECTOR)
+        return task_schedule_trap(frame);
     if (frame->vector >= PIC_IRQ_BASE &&
         frame->vector < PIC_IRQ_BASE + PIC_IRQ_COUNT) {
         unsigned int irq = frame->vector - PIC_IRQ_BASE;
-        if (!pic_begin_irq(irq)) return;
+        if (!pic_begin_irq(irq)) return frame;
 
         if (irq == 0u) timer_irq_handler();
         else if (irq == 1u) keyboard_irq_handler();
-        else pic_mask_irq(irq); /* No handler registered yet. Prevent storms. */
+        else pic_mask_irq(irq);
 
+        /* Acknowledge the physical IRQ before changing the running task.
+           Software INT 0x30 is not a PIC interrupt and gets no EOI. */
         pic_end_irq(irq);
-        return;
+        return irq == 0u ? task_schedule_tick(frame) : frame;
     }
 
     panic_exception(frame);

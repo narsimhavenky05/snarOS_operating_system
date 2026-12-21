@@ -6,7 +6,7 @@
 #include "task.h"
 
 #define CAPACITY 4096u
-#define EDIT_TOP 4
+#define EDIT_TOP 5
 #define EDIT_ROWS (VGA_HEIGHT - EDIT_TOP - 1)
 
 static char *buffer;
@@ -152,18 +152,35 @@ void input_refresh_metrics(void)
     fill_row(3);
     task_stats ts;
     if (task_get_stats(&ts)) {
-        row_text(3, &c, ts.self_test_ok ? "TASK OK" : "TASK TEST PENDING");
+        row_text(3, &c, ts.runtime_test_ok ? "SCHED OK" : "SCHED TEST PENDING");
         row_text(3, &c, " | Live=");
         row_number(3, &c, ts.active);
         row_text(3, &c, " Ready=");
         row_number(3, &c, ts.ready);
+        row_text(3, &c, " Slp=");
+        row_number(3, &c, ts.sleeping);
         row_text(3, &c, " SW=");
         row_number(3, &c, ts.switches);
         row_text(3, &c, " A=");
         row_number(3, &c, ts.demo_a);
         row_text(3, &c, " B=");
         row_number(3, &c, ts.demo_b);
-    } else row_text(3, &c, "TASK unavailable");
+        c = 0;
+        fill_row(4);
+        row_text(4, &c, "IRQSW=");
+        row_number(4, &c, ts.preemptions);
+        row_text(4, &c, " SL=");
+        row_number(4, &c, ts.sleeps);
+        row_text(4, &c, " WK=");
+        row_number(4, &c, ts.wakeups);
+        row_text(4, &c, " IDLE=");
+        row_number(4, &c, ts.idle_ticks);
+        row_text(4, &c, " DEF=");
+        row_number(4, &c, ts.deferred_ticks);
+    } else {
+        row_text(3, &c, "SCHED unavailable");
+        fill_row(4);
+    }
     terminal_set_color(15, 0);
 }
 

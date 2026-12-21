@@ -43,19 +43,24 @@ void kernel_main(void)
 
     if (!input_initialize())
         interrupts_panic("Cannot allocate editor buffer from kernel heap");
+    if (!task_runtime_start())
+        interrupts_panic("Cannot initialize scheduler idle task");
     interrupts_enable();
+    if (!task_runtime_self_test())
+        interrupts_panic("Timer preemption, sleep or exclusion test failed");
     if (!task_demo_start())
         interrupts_panic("Unable to create demonstration tasks");
     input_refresh_metrics();
 
     unsigned int refresh = timer_deadline_after_ms(REFRESH_MS);
     for (;;) {
-        /* Cooperative: both background tasks run only at explicit yields.
-           keyboard_wait_event remains an IRQ-driven blocking root wait. */
-        (void)task_yield();
+        /* IRQ1 produces events. Poll the queue without blocking inside
+           keyboard_wait_event; sleep this TASK, not the whole CPU. */
         key_event event;
-        if (keyboard_wait_event(&event, refresh))
+        if (keyboard_wait_event(&event, timer_ticks()))
             input_handle_event(event);
+        else if (!task_sleep_ticks(1))
+            interrupts_panic("Editor sleep failed");
 
         if (timer_deadline_reached(timer_ticks(), refresh)) {
             input_refresh_metrics();

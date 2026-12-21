@@ -10,6 +10,7 @@ RAM ?= 128M
 CFLAGS = -m32 \
          -std=gnu11 \
          -ffreestanding \
+         -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
          -fno-pie \
          -fno-pic \
          -fno-stack-protector \

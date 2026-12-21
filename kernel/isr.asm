@@ -27,13 +27,13 @@ isr_common:
     pushad
     cld
 
-    ; Keep the original interrupt frame in callee-saved EBX.
+    ; Pass the current frame, then use the dispatcher-selected frame.
     mov ebx, esp
     and esp, 0xFFFFFFF0
     sub esp, 12
     push ebx
     call interrupt_dispatch
-    mov esp, ebx
+    mov esp, eax
 
     popad
     add esp, 8          ; Remove vector and real/synthetic error code.

@@ -2,6 +2,7 @@
 #include "heap.h"
 #include "pmm.h"
 #include "interrupts.h"
+#include "timer.h"
 
 #define TASK_IF 0x200u
 #define TASK_CANARY 0x5354414Bu
@@ -10,40 +11,47 @@
 #define TASK_ROOT_TOP 0x90000u
 
 typedef __UINTPTR_TYPE__ task_word;
-#ifdef SNAROS_TASK_HOST
-/* Hosted x86-64 analogue: real separate stacks, SysV AMD64 callee-saved
-   registers, and simulated IF. The kernel build always uses i386. */
-#define TASK_REG_WORDS 6u
+#ifdef SNAROS_SCHED_TEST
 extern unsigned int task_test_irq_save(void);
 extern void task_test_irq_restore(unsigned int);
-extern void task_test_root_bounds(task_word *, task_word *);
+extern task_word task_test_read_sp(void);
+extern void task_test_trap(void);
 #else
-#define TASK_REG_WORDS 4u
 _Static_assert(sizeof(task_word) == 4, "i386 task context must be 32-bit");
 #endif
-#define TASK_FRAME_WORDS (TASK_REG_WORDS + 2u) /* registers, EIP, fake return */
+#define TASK_FRAME_BYTES (sizeof(interrupt_frame) + 4u)
+#define NO_SLOT TASK_MAX_TASKS
 
 typedef struct {
     unsigned int id;
     task_state state;
-    task_word sp, low, top;
+    interrupt_frame *frame;
+    task_word low, top;
     task_entry entry;
     void *arg;
-    unsigned int initial_if;
+    unsigned int wake_tick, cpu_ticks;
 } task_control_block;
 
 static task_control_block root_task;
 static task_control_block *task_slots[TASK_MAX_TASKS];
 static unsigned int task_current_slot, task_next_id, task_initialized;
 static unsigned int task_switch_count, task_test_passed;
-static unsigned int task_demo_started, task_demo_a, task_demo_b;
-
-extern void task_context_switch(task_word *save_sp, task_word load_sp);
+static unsigned int task_demo_started;
+static volatile unsigned int task_demo_a, task_demo_b;
+static unsigned int task_runtime_enabled, task_runtime_test_passed;
+static unsigned int task_idle_slot = NO_SLOT;
+static unsigned int task_slice, task_preemptions, task_wakeups, task_sleeps;
+static unsigned int task_idle_ticks, task_total_ticks, task_deferred_ticks;
+static unsigned int preempt_depth;
+/* Assembly probe accesses these two volatile words by symbol. */
+volatile unsigned int task_probe_entered, task_probe_release;
+static volatile unsigned int task_probe_result;
+extern int task_irq_register_probe(void);
 extern int task_register_probe(void);
 
 static unsigned int task_irq_save(void)
 {
-#ifdef SNAROS_TASK_HOST
+#ifdef SNAROS_SCHED_TEST
     return task_test_irq_save();
 #else
     unsigned int flags;
@@ -54,7 +62,7 @@ static unsigned int task_irq_save(void)
 
 static void task_irq_restore(unsigned int flags)
 {
-#ifdef SNAROS_TASK_HOST
+#ifdef SNAROS_SCHED_TEST
     task_test_irq_restore(flags & TASK_IF);
 #else
     if (flags & TASK_IF) __asm__ volatile ("sti" ::: "memory");
@@ -65,12 +73,41 @@ static void task_irq_restore(unsigned int flags)
 static task_word task_read_sp(void)
 {
     task_word sp;
-#ifdef SNAROS_TASK_HOST
-    __asm__ volatile ("mov %%rsp, %0" : "=r"(sp));
+#ifdef SNAROS_SCHED_TEST
+    sp = task_test_read_sp();
 #else
     __asm__ volatile ("mov %%esp, %0" : "=r"(sp));
 #endif
     return sp;
+}
+
+/* No switch can occur while a foreground exclusion is nested.
+   IRQ0 still accounts time and wakes sleepers. IRQ handlers do not
+   acquire foreground locks or touch allocation metadata. */
+void task_preempt_disable(void)
+{
+    unsigned int flags = task_irq_save();
+    if (preempt_depth == 0xFFFFFFFFu)
+        interrupts_panic("Preemption depth overflow");
+    ++preempt_depth;
+    task_irq_restore(flags);
+}
+
+void task_preempt_enable(void)
+{
+    unsigned int flags = task_irq_save();
+    if (!preempt_depth) interrupts_panic("Preemption depth underflow");
+    --preempt_depth;
+    task_irq_restore(flags);
+}
+
+static void task_trap(void)
+{
+#ifdef SNAROS_SCHED_TEST
+    task_test_trap();
+#else
+    __asm__ volatile ("int $0x30" ::: "memory", "cc");
+#endif
 }
 
 static unsigned int task_guard_address(unsigned int slot)
@@ -85,8 +122,17 @@ static unsigned int task_find_slot(unsigned int id)
     return TASK_MAX_TASKS;
 }
 
-/* All stack addresses are in a dedicated VMM region with a missing lower
-   guard. The canary is a second diagnostic, not a memory safety guarantee. */
+/* A suspended frame must fit entirely in its own stack. POPAD ignores
+   esp_saved; IRETD consumes the remaining three same-ring words. */
+static int frame_valid(const task_control_block *t, const interrupt_frame *f,
+                       unsigned int slot)
+{
+    task_word p = (task_word)f;
+    task_word minimum = t->low + (slot ? TASK_LOW_PAD : 0u);
+    return p >= minimum && p <= t->top - sizeof *f &&
+           !(p & 3u) && (f->cs & 0xFFFFu) == 0x08u && (f->eflags & 2u);
+}
+
 static int task_stack_valid(unsigned int slot, const task_control_block *t)
 {
     unsigned int pa;
@@ -104,18 +150,14 @@ static int task_stack_valid(unsigned int slot, const task_control_block *t)
         for (unsigned int i = 0; i < TASK_LOW_PAD / sizeof *canary; ++i)
             if (canary[i] != TASK_CANARY) return 0;
     }
-    task_word minimum = t->low + (slot ? TASK_LOW_PAD : 0u);
     if (slot == task_current_slot) {
         task_word sp = task_read_sp();
-        return sp >= minimum && sp < t->top;
+        return sp >= t->low + (slot ? TASK_LOW_PAD : 0u) && sp < t->top;
     }
-    /* On suspended stacks we must be able to pop the saved registers+EIP. */
-    return t->sp >= minimum &&
-           t->sp <= t->top - (TASK_REG_WORDS + 1u) * sizeof(task_word) &&
-           !(t->sp & (sizeof(task_word) - 1u));
+    return frame_valid(t, t->frame, slot);
 }
 
-int task_validate(void)
+static int task_validate_locked(void)
 {
     if (!task_initialized || task_current_slot >= TASK_MAX_TASKS ||
         task_slots[0] != &root_task || root_task.id != 0 ||
@@ -128,16 +170,26 @@ int task_validate(void)
         if (t->state == TASK_RUNNING) {
             if (slot != task_current_slot) return 0;
             ++running;
-        } else if (t->state != TASK_READY && t->state != TASK_ZOMBIE) {
+        } else if (t->state != TASK_READY && t->state != TASK_ZOMBIE &&
+                   t->state != TASK_SLEEPING) {
             return 0;
         }
         if ((slot == 0 && t->state == TASK_ZOMBIE) ||
+            (slot == task_idle_slot && t->state != TASK_READY && t->state != TASK_RUNNING) ||
             (slot && (!t->id || !t->entry)) || !task_stack_valid(slot, t))
             return 0;
         for (unsigned int j = 0; j < slot; ++j)
             if (task_slots[j] && task_slots[j]->id == t->id) return 0;
     }
     return running == 1u;
+}
+
+int task_validate(void)
+{
+    unsigned int flags = task_irq_save();
+    int ok = task_validate_locked();
+    task_irq_restore(flags);
+    return ok;
 }
 
 int task_initialize(void)
@@ -150,12 +202,8 @@ int task_initialize(void)
     }
     root_task.id = 0;
     root_task.state = TASK_RUNNING;
-#ifdef SNAROS_TASK_HOST
-    task_test_root_bounds(&root_task.low, &root_task.top);
-#else
     root_task.low = TASK_ROOT_LOW;
     root_task.top = TASK_ROOT_TOP;
-#endif
     task_slots[0] = &root_task;
     task_current_slot = 0;
     task_next_id = 1;
@@ -168,9 +216,7 @@ static __attribute__((noreturn)) void task_bootstrap(void)
     if (!task_validate() || task_current_slot == 0)
         interrupts_panic("Invalid new task context");
     task_control_block *t = task_slots[task_current_slot];
-    /* Entry starts with IF disabled during the switch. Restore the flag
-       captured at creation, not the previous task's interrupt state. */
-    task_irq_restore(t->initial_if);
+    /* Initial IF is already restored by IRETD. */
     t->entry(t->arg);
     task_exit(); /* returning from entry is a normal termination */
 }
@@ -232,59 +278,132 @@ unsigned int task_create(task_entry entry, void *arg)
     t->top = low + TASK_STACK_BYTES;
     t->entry = entry;
     t->arg = arg;
-    t->initial_if = flags;
-    /* New task: synthetic callee-saved register frame then return address,
-       then dummy return. ABI entry stack is top-word, i.e. top-4 on i386,
-       which is the alignment of an ordinary C function call. */
-    task_word *frame = (task_word *)(t->top - TASK_FRAME_WORDS * sizeof(task_word));
-    for (unsigned int i = 0; i < TASK_REG_WORDS; ++i) frame[i] = 0;
-    frame[TASK_REG_WORDS] = (task_word)task_bootstrap;
-    frame[TASK_REG_WORDS + 1u] = 0;
-    t->sp = (task_word)frame;
+    /* Synthetic normalized interrupt frame, plus dummy return address.
+       IRETD leaves ESP=top-4, the i386 C function entry alignment. */
+    interrupt_frame *frame = (interrupt_frame *)(t->top - TASK_FRAME_BYTES);
+    *frame = (interrupt_frame){0};
+    frame->esp_saved = (unsigned int)(task_word)frame + 32u;
+    frame->eip = (unsigned int)(task_word)task_bootstrap;
+    frame->cs = 0x08u;
+    frame->eflags = 2u | (task_runtime_enabled ? TASK_IF : flags);
+    *(unsigned int *)(t->top - 4u) = 0;
+    t->frame = frame;
     task_slots[slot] = t;
     if (!task_validate()) interrupts_panic("Constructed task context invalid");
+    unsigned int id = t->id;
     task_irq_restore(flags);
-    return t->id;
+    return id;
 }
 
+/* Normal tasks are round-robin; idle is only a fallback. Include the
+   old task at the very end so a sole runnable task can keep executing. */
 static unsigned int task_next_ready(void)
 {
-    for (unsigned int i = 1; i < TASK_MAX_TASKS; ++i) {
+    for (unsigned int i = 1; i <= TASK_MAX_TASKS; ++i) {
         unsigned int slot = (task_current_slot + i) % TASK_MAX_TASKS;
-        if (task_slots[slot] && task_slots[slot]->state == TASK_READY)
+        if (slot != task_idle_slot && task_slots[slot] &&
+            task_slots[slot]->state == TASK_READY)
             return slot;
     }
-    return TASK_MAX_TASKS;
+    if (task_idle_slot != NO_SLOT &&
+        task_slots[task_idle_slot]->state == TASK_READY)
+        return task_idle_slot;
+    return NO_SLOT;
 }
 
-/* IF is clear, and both states are committed before touching ESP.
-   When this invocation returns, the old task has been selected again. */
-static void task_switch_to(unsigned int next)
+static interrupt_frame *task_switch_frame(interrupt_frame *frame, int timer)
 {
     unsigned int old = task_current_slot;
-    task_control_block *from = task_slots[old], *to = task_slots[next];
+    task_control_block *from = task_slots[old];
+    if (!task_stack_valid(old, from) || !frame_valid(from, frame, old))
+        interrupts_panic("Outgoing interrupt frame/stack corrupt");
+    from->frame = frame;
+    if (from->state == TASK_RUNNING) from->state = TASK_READY;
+    else if (from->state != TASK_SLEEPING && from->state != TASK_ZOMBIE)
+        interrupts_panic("Invalid outgoing task state");
+    unsigned int next = task_next_ready();
+    if (next == NO_SLOT) interrupts_panic("No runnable task or idle");
+    task_control_block *to = task_slots[next];
+    if (!task_stack_valid(next, to) || !frame_valid(to, to->frame, next))
+        interrupts_panic("Incoming interrupt frame/stack corrupt");
     to->state = TASK_RUNNING;
     task_current_slot = next;
-    ++task_switch_count;
-    task_context_switch(&from->sp, to->sp);
-    if (task_current_slot != old || from->state != TASK_RUNNING ||
-        !task_validate())
-        interrupts_panic("Task context restore invariant failed");
+    task_slice = 0;
+    if (next != old) {
+        ++task_switch_count;
+        if (timer) ++task_preemptions;
+    }
+    return to->frame;
+}
+
+/* PIC EOI already completed on IRQ0 calls. No allocation or blocking here.
+   A timer can interrupt arbitrary C/assembly code; the normalized frame
+   captures all integer registers and the original EFLAGS, not just ABI GPRs. */
+interrupt_frame *task_schedule_tick(interrupt_frame *frame)
+{
+    if (!task_runtime_enabled) return frame;
+    ++task_total_ticks;
+    ++task_slots[task_current_slot]->cpu_ticks;
+    if (task_current_slot == task_idle_slot) ++task_idle_ticks;
+    unsigned int now = timer_ticks();
+    for (unsigned int i = 0; i < TASK_MAX_TASKS; ++i) {
+        task_control_block *t = task_slots[i];
+        if (t && t->state == TASK_SLEEPING &&
+            timer_deadline_reached(now, t->wake_tick)) {
+            t->state = TASK_READY;
+            ++task_wakeups;
+        }
+    }
+    if (task_slice < TASK_QUANTUM_TICKS) ++task_slice;
+    if (task_slice < TASK_QUANTUM_TICKS && task_current_slot != task_idle_slot)
+        return frame;
+    if (preempt_depth) {
+        ++task_deferred_ticks;
+        return frame;
+    }
+    return task_switch_frame(frame, 1);
+}
+
+interrupt_frame *task_schedule_trap(interrupt_frame *frame)
+{
+    if (!task_initialized || preempt_depth)
+        interrupts_panic("Illegal software scheduling trap");
+    return task_switch_frame(frame, 0);
 }
 
 int task_yield(void)
 {
     unsigned int flags = task_irq_save();
-    if (!task_initialized) { task_irq_restore(flags); return 0; }
-    if (!task_validate()) interrupts_panic("Task list or stack corrupt");
-    unsigned int next = task_next_ready();
-    if (next == TASK_MAX_TASKS) {
+    if (!task_initialized || preempt_depth ||
+        task_current_slot == task_idle_slot) {
         task_irq_restore(flags);
         return 0;
     }
-    task_slots[task_current_slot]->state = TASK_READY;
-    task_switch_to(next);
-    /* Return to our own stack; local flags belong to our continuation. */
+    if (!task_validate_locked()) interrupts_panic("Task list or stack corrupt");
+    unsigned int next = task_next_ready();
+    if (next == NO_SLOT || next == task_idle_slot) {
+        task_irq_restore(flags);
+        return 0;
+    }
+    task_trap();
+    task_irq_restore(flags);
+    return 1;
+}
+
+int task_sleep_ticks(unsigned int ticks)
+{
+    unsigned int flags = task_irq_save();
+    if (!task_runtime_enabled || !(flags & TASK_IF) || preempt_depth ||
+        task_current_slot == task_idle_slot || ticks > 0x7FFFFFFFu) {
+        task_irq_restore(flags);
+        return 0;
+    }
+    if (!ticks) { task_irq_restore(flags); return task_yield(); }
+    task_control_block *t = task_slots[task_current_slot];
+    t->wake_tick = timer_ticks() + ticks;
+    t->state = TASK_SLEEPING;
+    ++task_sleeps;
+    task_trap();
     task_irq_restore(flags);
     return 1;
 }
@@ -292,13 +411,12 @@ int task_yield(void)
 __attribute__((noreturn)) void task_exit(void)
 {
     (void)task_irq_save();
-    if (!task_initialized || task_current_slot == 0 || !task_validate())
+    if (!task_initialized || !task_current_slot ||
+        task_current_slot == task_idle_slot || preempt_depth ||
+        !task_validate_locked())
         interrupts_panic("Invalid task exit");
-    unsigned int next = task_next_ready();
-    if (next == TASK_MAX_TASKS) interrupts_panic("No runnable return task");
     task_slots[task_current_slot]->state = TASK_ZOMBIE;
-    /* Do not reclaim current stack while running on it. Root reaps later. */
-    task_switch_to(next);
+    task_trap();
     interrupts_panic("Terminated task resumed");
 }
 
@@ -311,7 +429,8 @@ int task_reap(unsigned int id)
     }
     if (!task_validate()) interrupts_panic("Task list or stack corrupt");
     unsigned int slot = task_find_slot(id);
-    if (slot == TASK_MAX_TASKS || task_slots[slot]->state != TASK_ZOMBIE) {
+    if (slot == TASK_MAX_TASKS || slot == task_idle_slot ||
+        task_slots[slot]->state != TASK_ZOMBIE) {
         task_irq_restore(flags);
         return 0;
     }
@@ -331,30 +450,43 @@ unsigned int task_current_id(void)
 
 task_state task_get_state(unsigned int id)
 {
-    if (!task_initialized) return TASK_UNKNOWN;
-    unsigned int slot = task_find_slot(id);
-    return slot == TASK_MAX_TASKS ? TASK_UNKNOWN : task_slots[slot]->state;
+    unsigned int flags = task_irq_save();
+    unsigned int slot = task_initialized ? task_find_slot(id) : NO_SLOT;
+    task_state state = slot == NO_SLOT ? TASK_UNKNOWN : task_slots[slot]->state;
+    task_irq_restore(flags);
+    return state;
 }
 
 int task_get_stats(task_stats *out)
 {
-    if (!out || !task_initialized) return 0;
+    unsigned int flags = task_irq_save();
+    if (!out || !task_initialized) { task_irq_restore(flags); return 0; }
     task_stats s = {0};
     s.current_id = task_current_id();
     s.switches = task_switch_count;
     s.demo_a = task_demo_a;
     s.demo_b = task_demo_b;
     s.self_test_ok = (int)task_test_passed;
+    s.runtime_test_ok = (int)task_runtime_test_passed;
+    s.preemptions = task_preemptions;
+    s.wakeups = task_wakeups;
+    s.sleeps = task_sleeps;
+    s.idle_ticks = task_idle_ticks;
+    s.total_ticks = task_total_ticks;
+    s.current_ticks = task_slots[task_current_slot]->cpu_ticks;
+    s.deferred_ticks = task_deferred_ticks;
     for (unsigned int i = 0; i < TASK_MAX_TASKS; ++i) {
         const task_control_block *t = task_slots[i];
-        if (!t) continue;
+        if (!t || i == task_idle_slot) continue;
         if (t->state == TASK_ZOMBIE) ++s.zombies;
         else {
             ++s.active;
             if (t->state == TASK_READY) ++s.ready;
+            if (t->state == TASK_SLEEPING) ++s.sleeping;
         }
     }
     *out = s;
+    task_irq_restore(flags);
     return 1;
 }
 
@@ -424,22 +556,107 @@ int task_self_test(void)
     return 1;
 }
 
+static void task_idle(void *arg)
+{
+    (void)arg;
+    for (;;) {
+#ifndef SNAROS_SCHED_TEST
+        __asm__ volatile ("sti; hlt" ::: "memory");
+#endif
+    }
+}
+
+int task_runtime_start(void)
+{
+    unsigned int flags = task_irq_save();
+    if (flags || !task_test_passed || task_runtime_enabled ||
+        task_current_slot || preempt_depth) {
+        task_irq_restore(flags);
+        return 0;
+    }
+    unsigned int id = task_create(task_idle, 0);
+    if (!id) return 0;
+    task_idle_slot = task_find_slot(id);
+    task_slots[task_idle_slot]->frame->eflags |= TASK_IF;
+    task_runtime_enabled = 1;
+    return 1; /* kernel enables interrupts after this returns */
+}
+
+static void task_probe_worker(void *arg)
+{
+    (void)arg;
+    task_probe_result = task_irq_register_probe() ? 1u : 2u;
+}
+
+/* Real timer test: neither root nor probe yields during the handshake.
+   Root must preempt to the worker, then worker must preempt back to root.
+   The assembly worker checks all seven GPRs, DF and IF after resumption. */
+int task_runtime_self_test(void)
+{
+    if (!task_runtime_enabled || task_runtime_test_passed || task_current_slot)
+        return 0;
+    unsigned int flags = task_irq_save();
+    if (!(flags & TASK_IF)) { task_irq_restore(flags); return 0; }
+    task_probe_entered = task_probe_release = task_probe_result = 0;
+    unsigned int before = task_preemptions, deferred = task_deferred_ticks;
+    unsigned int id = task_create(task_probe_worker, 0);
+    if (!id) { task_irq_restore(flags); return 0; }
+    /* With a READY worker, prove a nested exclusion keeps root selected
+       across an expired quantum, while hardware ticks still arrive. */
+    task_preempt_disable();
+    task_preempt_disable();
+    task_irq_restore(flags);
+    unsigned int locked_start = timer_ticks();
+    while (timer_ticks() - locked_start < TASK_QUANTUM_TICKS + 1u) {}
+    task_preempt_enable();
+    int exclusion_ok = task_deferred_ticks != deferred &&
+        task_preemptions == before && !task_probe_entered &&
+        !task_yield() && !task_sleep_ticks(1);
+    /* Keep the outer exclusion for one more tick. */
+    locked_start = timer_ticks();
+    while (timer_ticks() == locked_start) {}
+    exclusion_ok = exclusion_ok && !task_probe_entered &&
+        task_preemptions == before;
+    task_preempt_enable();
+    if (!exclusion_ok) return 0;
+    unsigned int deadline = timer_deadline_after_ms(2000);
+    while (!task_probe_entered)
+        if (timer_deadline_reached(timer_ticks(), deadline)) return 0;
+    task_probe_release = 1;
+    while (task_get_state(id) != TASK_ZOMBIE)
+        if (timer_deadline_reached(timer_ticks(), deadline)) return 0;
+    if (task_probe_result != 1u || task_preemptions - before < 2u ||
+        !task_reap(id)) return 0;
+
+    /* Sole normal task sleeps; only idle may execute until its deadline. */
+    unsigned int ticks = timer_ticks(), idle = task_idle_ticks;
+    if (!task_sleep_ticks(4) || timer_ticks() - ticks < 4u ||
+        task_idle_ticks == idle) return 0;
+
+    task_runtime_test_passed = 1;
+    return task_validate();
+}
+
 static void task_demo_worker(void *arg)
 {
-    unsigned int *counter = arg;
+    volatile unsigned int *counter = arg;
     for (;;) {
+        /* CPU-bound burst longer than one quantum, no voluntary yield. */
+        unsigned int deadline = timer_ticks() + TASK_QUANTUM_TICKS + 1u;
+        while (!timer_deadline_reached(timer_ticks(), deadline)) {}
         ++*counter;
-        (void)task_yield();
+        if (!task_sleep_ticks(8))
+            interrupts_panic("Demo sleep failed");
     }
 }
 
 int task_demo_start(void)
 {
-    if (task_demo_started || !task_test_passed || task_current_slot != 0)
+    if (task_demo_started || !task_runtime_test_passed || task_current_slot)
         return 0;
-    if (!task_create(task_demo_worker, &task_demo_a) ||
-        !task_create(task_demo_worker, &task_demo_b))
-        return 0; /* caller panics; no attempt to continue with partial demo */
+    if (!task_create(task_demo_worker, (void *)&task_demo_a) ||
+        !task_create(task_demo_worker, (void *)&task_demo_b))
+        return 0;
     task_demo_started = 1;
     return 1;
 }

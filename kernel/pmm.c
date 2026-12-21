@@ -1,4 +1,5 @@
 #include "pmm.h"
+#include "memory_lock.h"
 
 #define ADDRESS_LIMIT 0x100000000ull
 #define FRAME_COUNT 1048576u
@@ -92,7 +93,7 @@ unsigned int pmm_map_entries(void) { return map_entries; }
 unsigned int pmm_total_frames(void) { return total_frames; }
 unsigned int pmm_free_frames(void) { return free_frames; }
 
-unsigned int pmm_alloc_frame(void)
+static unsigned int pmm_alloc_frame_locked(void)
 {
     if (!free_frames) return 0;
     /* next_hint is a lower bound: earlier frames are unavailable/in use. */
@@ -106,7 +107,7 @@ unsigned int pmm_alloc_frame(void)
     return 0; /* Defensive: unreachable if counters and bitmaps agree. */
 }
 
-int pmm_free_frame(unsigned int physical_address)
+static int pmm_free_frame_locked(unsigned int physical_address)
 {
     if (physical_address & (PMM_PAGE_SIZE - 1u)) return 0;
     unsigned int frame = physical_address >> 12;
@@ -143,4 +144,21 @@ int pmm_self_test(void)
     unsigned int again = pmm_alloc_frame();
     if (again != a || !pmm_free_frame(again)) return 0;
     return valid && pmm_free_frames() == before;
+}
+
+/* Public, nestable preemption-safe transactions. */
+unsigned int pmm_alloc_frame(void)
+{
+    memory_lock();
+    unsigned int result = pmm_alloc_frame_locked();
+    memory_unlock();
+    return result;
+}
+
+int pmm_free_frame(unsigned int physical_address)
+{
+    memory_lock();
+    int result = pmm_free_frame_locked(physical_address);
+    memory_unlock();
+    return result;
 }

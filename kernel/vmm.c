@@ -1,4 +1,5 @@
 #include "vmm.h"
+#include "memory_lock.h"
 #include "pmm.h"
 
 #define ENTRIES 1024u
@@ -170,7 +171,7 @@ static int in_heap(unsigned int va)
     return in_arena(va) && va >= VMM_HEAP_BASE;
 }
 
-int vmm_protect_page(unsigned int va, int writable)
+static int vmm_protect_page_locked(unsigned int va, int writable)
 {
     if (!ready || !in_general(va)) return 0;
     volatile unsigned int *entry = entry_for(va);
@@ -203,14 +204,14 @@ static int map_page(unsigned int va, int writable)
     return 1;
 }
 
-int vmm_alloc_page_at(unsigned int va, int writable)
+static int vmm_alloc_page_at_locked(unsigned int va, int writable)
 {
     if (!in_general(va) || !map_page(va, writable)) return 0;
     if (hint == va) hint += VMM_PAGE_SIZE;
     return 1;
 }
 
-int vmm_heap_available(void)
+static int vmm_heap_available_locked(void)
 {
     if (!ready) return 0;
     for (unsigned int va = VMM_HEAP_BASE; va < VMM_LIMIT; va += VMM_PAGE_SIZE) {
@@ -220,7 +221,7 @@ int vmm_heap_available(void)
     return 1;
 }
 
-int vmm_stack_available(void)
+static int vmm_stack_available_locked(void)
 {
     if (!ready) return 0;
     for (unsigned int va = VMM_STACK_BASE; va < VMM_STACK_LIMIT;
@@ -231,17 +232,17 @@ int vmm_stack_available(void)
     return 1;
 }
 
-int vmm_stack_map_page(unsigned int va)
+static int vmm_stack_map_page_locked(unsigned int va)
 {
     return in_stack_page(va) && map_page(va, 1);
 }
 
-int vmm_heap_map_page(unsigned int va)
+static int vmm_heap_map_page_locked(unsigned int va)
 {
     return in_heap(va) && map_page(va, 1);
 }
 
-unsigned int vmm_alloc_page(void)
+static unsigned int vmm_alloc_page_locked(void)
 {
     if (!ready) return 0;
     for (unsigned int va = hint; va < VMM_GENERAL_LIMIT; va += VMM_PAGE_SIZE) {
@@ -269,19 +270,19 @@ static int unmap_page(unsigned int va)
     return pmm_free_frame(pa);
 }
 
-int vmm_free_page(unsigned int va)
+static int vmm_free_page_locked(unsigned int va)
 {
     if (!in_general(va) || !unmap_page(va)) return 0;
     if (va < hint) hint = va;
     return 1;
 }
 
-int vmm_stack_unmap_page(unsigned int va)
+static int vmm_stack_unmap_page_locked(unsigned int va)
 {
     return in_stack_page(va) && unmap_page(va);
 }
 
-int vmm_heap_unmap_page(unsigned int va)
+static int vmm_heap_unmap_page_locked(unsigned int va)
 {
     return in_heap(va) && unmap_page(va);
 }
@@ -329,4 +330,85 @@ int vmm_self_test(void)
         return 0;
     return vmm_free_page(va) && !allocated_pages &&
            pmm_free_frames() == free_before;
+}
+
+/* Public, nestable preemption-safe transactions. */
+int vmm_protect_page(unsigned int va, int writable)
+{
+    memory_lock();
+    int result = vmm_protect_page_locked(va, writable);
+    memory_unlock();
+    return result;
+}
+
+int vmm_alloc_page_at(unsigned int va, int writable)
+{
+    memory_lock();
+    int result = vmm_alloc_page_at_locked(va, writable);
+    memory_unlock();
+    return result;
+}
+
+int vmm_heap_available(void)
+{
+    memory_lock();
+    int result = vmm_heap_available_locked();
+    memory_unlock();
+    return result;
+}
+
+int vmm_stack_available(void)
+{
+    memory_lock();
+    int result = vmm_stack_available_locked();
+    memory_unlock();
+    return result;
+}
+
+int vmm_stack_map_page(unsigned int va)
+{
+    memory_lock();
+    int result = vmm_stack_map_page_locked(va);
+    memory_unlock();
+    return result;
+}
+
+int vmm_heap_map_page(unsigned int va)
+{
+    memory_lock();
+    int result = vmm_heap_map_page_locked(va);
+    memory_unlock();
+    return result;
+}
+
+unsigned int vmm_alloc_page(void)
+{
+    memory_lock();
+    unsigned int result = vmm_alloc_page_locked();
+    memory_unlock();
+    return result;
+}
+
+int vmm_free_page(unsigned int va)
+{
+    memory_lock();
+    int result = vmm_free_page_locked(va);
+    memory_unlock();
+    return result;
+}
+
+int vmm_stack_unmap_page(unsigned int va)
+{
+    memory_lock();
+    int result = vmm_stack_unmap_page_locked(va);
+    memory_unlock();
+    return result;
+}
+
+int vmm_heap_unmap_page(unsigned int va)
+{
+    memory_lock();
+    int result = vmm_heap_unmap_page_locked(va);
+    memory_unlock();
+    return result;
 }
