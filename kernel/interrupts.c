@@ -3,6 +3,7 @@
 #include "keyboard.h"
 #include "timer.h"
 #include "vmm.h"
+#include "task.h"
 #include <stddef.h>
 
 #define IDT_COUNT 256u
@@ -12,7 +13,7 @@
 #ifndef SNAROS_EXCEPTION_TEST
 #define SNAROS_EXCEPTION_TEST 0
 #endif
-#if SNAROS_EXCEPTION_TEST < 0 || SNAROS_EXCEPTION_TEST > 5
+#if SNAROS_EXCEPTION_TEST < 0 || SNAROS_EXCEPTION_TEST > 6
 #error Invalid SNAROS_EXCEPTION_TEST
 #endif
 
@@ -229,6 +230,9 @@ void interrupts_run_configured_test(void)
         interrupts_panic("Could not prepare read-only page fault test");
     __asm__ volatile ("movl $0x12345678, (%0)" : : "r"(VMM_BASE) : "memory");
     interrupts_panic("Write protection fault test unexpectedly returned");
+#elif SNAROS_EXCEPTION_TEST == 6
+    task_run_guard_test();
+    interrupts_panic("Task guard test unexpectedly returned");
 #endif
 }
 

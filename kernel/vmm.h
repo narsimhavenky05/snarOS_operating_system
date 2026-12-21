@@ -5,9 +5,17 @@
 #define VMM_BASE 0x40000000u
 #define VMM_LIMIT 0x44000000u
 #define VMM_CAPACITY ((VMM_LIMIT - VMM_BASE) / VMM_PAGE_SIZE)
-/* 48 MiB general page allocator, 16 MiB dedicated heap subarena. */
+/* 44 MiB general, 4 MiB reserved task-stack arena, 16 MiB heap. */
 #define VMM_HEAP_BASE 0x43000000u
-#define VMM_GENERAL_LIMIT VMM_HEAP_BASE
+#define VMM_STACK_BASE 0x42C00000u
+#define VMM_STACK_LIMIT VMM_HEAP_BASE
+#define VMM_GENERAL_LIMIT VMM_STACK_BASE
+/* Each slot: one permanently unmapped guard page + four stack pages.
+   Eight worker slots currently use only 40 virtual pages of this arena. */
+#define VMM_STACK_SLOTS 8u
+#define VMM_STACK_PAGES 4u
+#define VMM_STACK_SLOT_PAGES (VMM_STACK_PAGES + 1u)
+#define VMM_STACK_SLOT_BYTES (VMM_STACK_SLOT_PAGES * VMM_PAGE_SIZE)
 #define VMM_GENERAL_CAPACITY ((VMM_GENERAL_LIMIT - VMM_BASE) / VMM_PAGE_SIZE)
 
 /* Single CPU, foreground-only. Initialize once, with interrupts disabled. */
@@ -32,6 +40,11 @@ int vmm_translate(unsigned int virtual_address, unsigned int *physical_address);
 int vmm_heap_available(void);
 int vmm_heap_map_page(unsigned int virtual_address);
 int vmm_heap_unmap_page(unsigned int virtual_address);
-unsigned int vmm_allocated_pages(void); /* General + heap mappings. */
+/* Dedicated stack provider, reserved for task.c. Guard pages and unused
+   slot addresses cannot be mapped via any allocator. */
+int vmm_stack_available(void);
+int vmm_stack_map_page(unsigned int virtual_address);
+int vmm_stack_unmap_page(unsigned int virtual_address);
+unsigned int vmm_allocated_pages(void); /* General + stacks + heap. */
 
 #endif

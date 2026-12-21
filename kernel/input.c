@@ -3,9 +3,10 @@
 #include "timer.h"
 #include "pmm.h"
 #include "heap.h"
+#include "task.h"
 
 #define CAPACITY 4096u
-#define EDIT_TOP 3
+#define EDIT_TOP 4
 #define EDIT_ROWS (VGA_HEIGHT - EDIT_TOP - 1)
 
 static char *buffer;
@@ -124,17 +125,7 @@ void input_refresh_metrics(void)
     row_number(0, &c, keyboard_irq_count());
     row_text(0, &c, " DROP=");
     row_number(0, &c, keyboard_events_dropped());
-    terminal_set_color(15, 0);
-}
-
-static void render(void)
-{
-    position p = locate(cursor);
-    if (p.row < viewport) viewport = p.row;
-    if (p.row >= viewport + EDIT_ROWS) viewport = p.row - EDIT_ROWS + 1;
-
-    input_refresh_metrics();
-    int c = 0;
+    c = 0;
     terminal_set_color(15, 1);
     fill_row(1);
     row_text(1, &c, "Arrows: move  Home/End  Ins/Del  PgUp/PgDn  Ctrl+A/E/U/K/L");
@@ -157,6 +148,32 @@ static void render(void)
     row_text(2, &c, " MiB | Free frames=");
     row_number(2, &c, pmm_free_frames());
     row_text(2, &c, heap_ok ? " | VMM OK | HEAP OK" : " | VMM OK | HEAP ERR");
+    c = 0;
+    fill_row(3);
+    task_stats ts;
+    if (task_get_stats(&ts)) {
+        row_text(3, &c, ts.self_test_ok ? "TASK OK" : "TASK TEST PENDING");
+        row_text(3, &c, " | Live=");
+        row_number(3, &c, ts.active);
+        row_text(3, &c, " Ready=");
+        row_number(3, &c, ts.ready);
+        row_text(3, &c, " SW=");
+        row_number(3, &c, ts.switches);
+        row_text(3, &c, " A=");
+        row_number(3, &c, ts.demo_a);
+        row_text(3, &c, " B=");
+        row_number(3, &c, ts.demo_b);
+    } else row_text(3, &c, "TASK unavailable");
+    terminal_set_color(15, 0);
+}
+
+static void render(void)
+{
+    position p = locate(cursor);
+    if (p.row < viewport) viewport = p.row;
+    if (p.row >= viewport + EDIT_ROWS) viewport = p.row - EDIT_ROWS + 1;
+
+    input_refresh_metrics();
     terminal_set_color(15, 0);
     for (int r = EDIT_TOP; r < VGA_HEIGHT - 1; ++r) fill_row(r);
 
@@ -168,6 +185,7 @@ static void render(void)
         advance(&q, buffer[i]);
     }
 
+    int c;
     int status = VGA_HEIGHT - 1;
     terminal_set_color(0, 7);
     fill_row(status);

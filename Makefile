@@ -31,10 +31,13 @@ C_OBJECTS = $(patsubst kernel/%.c,$(BUILD)/%.o,$(C_SOURCES))
 ASM_SOURCES = $(filter-out kernel/entry.asm,$(wildcard kernel/*.asm))
 ASM_OBJECTS = $(patsubst kernel/%.asm,$(BUILD)/%.o,$(ASM_SOURCES))
 
-KERNEL_OBJECTS = $(BUILD)/entry.o $(ASM_OBJECTS) $(C_OBJECTS)
+GAS_SOURCES = $(wildcard kernel/*.s)
+GAS_OBJECTS = $(patsubst kernel/%.s,$(BUILD)/%.o,$(GAS_SOURCES))
+
+KERNEL_OBJECTS = $(BUILD)/entry.o $(ASM_OBJECTS) $(GAS_OBJECTS) $(C_OBJECTS)
 DEPENDENCIES = $(C_OBJECTS:.o=.d)
 
-.PHONY: all run clean rebuild info test-ud test-de test-gp test-pf test-wp
+.PHONY: all run clean rebuild info test-ud test-de test-gp test-pf test-wp test-guard
 
 all: $(BUILD)/snarOS.img
 
@@ -46,6 +49,9 @@ $(BUILD)/entry.o: kernel/entry.asm Makefile | $(BUILD)
 
 $(BUILD)/%.o: kernel/%.asm Makefile | $(BUILD)
 	$(AS) -f elf32 $< -o $@
+
+$(BUILD)/%.o: kernel/%.s Makefile | $(BUILD)
+	$(GAS) --32 --divide $< -o $@
 
 $(BUILD)/%.o: kernel/%.c Makefile | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -113,6 +119,9 @@ test-pf:
 
 test-wp:
 	$(MAKE) run BUILD=build/test-wp EXCEPTION_TEST=5
+
+test-guard:
+	$(MAKE) run BUILD=build/test-guard EXCEPTION_TEST=6
 
 clean:
 	rm -rf $(BUILD)
