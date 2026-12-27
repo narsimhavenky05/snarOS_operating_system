@@ -38,7 +38,8 @@ void keyboard_irq_handler(void);
 unsigned int keyboard_irq_count(void);
 unsigned int keyboard_events_dropped(void);
 /* Foreground-only wait with IRQ0 and IRQ1 enabled.
- * Returns 1 for an event, 0 when the tick deadline is reached. */
+ * Single foreground consumer. Blocks task on IRQ1 wait queue.
+ * Returns 1 for an event, 0 on deadline or invalid context. */
 int keyboard_wait_event(key_event *event, unsigned int deadline);
 
 /* Pure decoder: returns 1 when a complete key event was produced. */

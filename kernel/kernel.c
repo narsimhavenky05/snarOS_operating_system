@@ -8,6 +8,7 @@
 #include "vmm.h"
 #include "heap.h"
 #include "task.h"
+#include "sync.h"
 
 #define REFRESH_MS 250u
 
@@ -48,19 +49,19 @@ void kernel_main(void)
     interrupts_enable();
     if (!task_runtime_self_test())
         interrupts_panic("Timer preemption, sleep or exclusion test failed");
+    if (!sync_runtime_self_test())
+        interrupts_panic("Kernel synchronization self-test failed");
     if (!task_demo_start())
         interrupts_panic("Unable to create demonstration tasks");
     input_refresh_metrics();
 
     unsigned int refresh = timer_deadline_after_ms(REFRESH_MS);
     for (;;) {
-        /* IRQ1 produces events. Poll the queue without blocking inside
-           keyboard_wait_event; sleep this TASK, not the whole CPU. */
+        /* IRQ1 publishes an event and wakes the blocked editor. The
+           refresh deadline is the bounded fallback; no idle polling. */
         key_event event;
-        if (keyboard_wait_event(&event, timer_ticks()))
+        if (keyboard_wait_event(&event, refresh))
             input_handle_event(event);
-        else if (!task_sleep_ticks(1))
-            interrupts_panic("Editor sleep failed");
 
         if (timer_deadline_reached(timer_ticks(), refresh)) {
             input_refresh_metrics();

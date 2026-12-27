@@ -7,16 +7,31 @@
 #define TASK_STACK_BYTES (VMM_STACK_PAGES * VMM_PAGE_SIZE)
 #define TASK_QUANTUM_TICKS 3u
 #define TASK_SCHEDULE_VECTOR 0x30u
+#define TASK_IF 0x200u
+#define TASK_WAIT_FOREVER 0xFFFFFFFFu
+#define TASK_NO_OWNER 0xFFFFFFFFu
 
 typedef enum {
-    TASK_UNKNOWN = 0, TASK_READY, TASK_RUNNING, TASK_SLEEPING, TASK_ZOMBIE
+    TASK_UNKNOWN = 0, TASK_READY, TASK_RUNNING, TASK_SLEEPING, TASK_ZOMBIE, TASK_BLOCKED
 } task_state;
 typedef void (*task_entry)(void *arg);
+
+/* Bounded FIFO of task IDs. Initialize only before publishing / when empty.
+   Storage must remain live until all waiters have been removed. */
+typedef struct {
+    unsigned int count;
+    unsigned int ids[TASK_MAX_TASKS];
+} task_wait_queue;
+typedef enum {
+    TASK_WAIT_INVALID = -1, TASK_WAIT_DEADLOCK = -2,
+    TASK_WAIT_PENDING = -3, TASK_WAIT_TIMEOUT = 0, TASK_WAIT_OK = 1
+} task_wait_result;
 
 typedef struct {
     unsigned int current_id, active, ready, sleeping, zombies, switches;
     unsigned int demo_a, demo_b, preemptions, wakeups, sleeps, idle_ticks;
     unsigned int deferred_ticks, current_ticks, total_ticks;
+    unsigned int blocked, blocks, signals, timeouts;
     int self_test_ok, runtime_test_ok;
 } task_stats;
 
@@ -42,6 +57,23 @@ void task_run_guard_test(void);
    Never yield/sleep/exit while held. NOT an IRQ lock or SMP mutex. */
 void task_preempt_disable(void);
 void task_preempt_enable(void);
+
+/* Low-level single-CPU IRQ exclusion. Save/restore strictly nested.
+   *_locked APIs require IF clear. Only call task_wait_locked in foreground
+   with original IF set, and never while preemption is excluded.
+   The predicate check and enqueue share the SAME IRQ-off region.
+   Return from wait still has IF clear. Timeout 0 polls; FOREVER is untimed.
+   owner points to the live mutex owner ID for cycle detection, or NULL.
+   A wake publishes READY but does not switch from an IRQ. */
+unsigned int task_irq_save(void);
+void task_irq_restore(unsigned int flags);
+int task_blocking_allowed_locked(unsigned int original_flags);
+task_wait_result task_wait_locked(task_wait_queue *q, unsigned int timeout,
+                                  unsigned int original_flags,
+                                  const unsigned int *owner);
+int task_wait_wake_one_locked(task_wait_queue *q, unsigned int *woken_id);
+/* Internal mutex ownership accounting; TASK_NO_OWNER denotes no task. */
+void task_mutex_transfer_locked(unsigned int old_id, unsigned int new_id);
 
 /* ONLY the common interrupt dispatcher calls these with IF clear.
    Return the actual saved stack frame that IRETD must consume. */

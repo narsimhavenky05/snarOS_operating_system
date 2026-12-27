@@ -4,9 +4,10 @@
 #include "pmm.h"
 #include "heap.h"
 #include "task.h"
+#include "sync.h"
 
 #define CAPACITY 4096u
-#define EDIT_TOP 5
+#define EDIT_TOP 6
 #define EDIT_ROWS (VGA_HEIGHT - EDIT_TOP - 1)
 
 static char *buffer;
@@ -180,6 +181,24 @@ void input_refresh_metrics(void)
     } else {
         row_text(3, &c, "SCHED unavailable");
         fill_row(4);
+    }
+    c = 0;
+    fill_row(5);
+    sync_stats ss;
+    if (sync_get_stats(&ss) && task_get_stats(&ts)) {
+        row_text(5, &c, ss.self_test_ok ? "SYNC OK" : "SYNC TEST PENDING");
+        row_text(5, &c, " BLK=");
+        row_number(5, &c, ts.blocked);
+        row_text(5, &c, " W=");
+        row_number(5, &c, ts.blocks);
+        row_text(5, &c, " SIG=");
+        row_number(5, &c, ts.signals);
+        row_text(5, &c, " TO=");
+        row_number(5, &c, ts.timeouts);
+        row_text(5, &c, " M=");
+        row_number(5, &c, ss.handoffs);
+        row_text(5, &c, " DL=");
+        row_number(5, &c, ss.deadlocks);
     }
     terminal_set_color(15, 0);
 }

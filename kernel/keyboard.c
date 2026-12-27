@@ -1,6 +1,7 @@
 #include "keyboard.h"
 #include "io.h"
 #include "timer.h"
+#include "task.h"
 
 #define DATA_PORT 0x60
 #define STATUS_PORT 0x64
@@ -13,6 +14,7 @@ _Static_assert((QUEUE_SIZE & QUEUE_MASK) == 0, "Queue size must be power of two"
 static key_event event_queue[QUEUE_SIZE];
 static volatile unsigned int queue_head, queue_tail;
 static volatile unsigned int irq_count, dropped_count;
+static task_wait_queue keyboard_waiters;
 
 static const char normal[128] = {
     [0x02]='1',[0x03]='2',[0x04]='3',[0x05]='4',[0x06]='5',
@@ -116,6 +118,7 @@ static int led_response(unsigned char byte)
 void keyboard_initialize(void)
 {
     queue_head = queue_tail = irq_count = dropped_count = 0;
+    keyboard_waiters = (task_wait_queue){0};
     modifiers = 0;
     extended_prefix = pause_pos = 0;
     for (unsigned i = 0; i < sizeof down; ++i) down[i] = 0;
@@ -332,6 +335,7 @@ static void queue_push(key_event event)
     }
     event_queue[head & QUEUE_MASK] = event;
     queue_head = head + 1u;
+    (void)task_wait_wake_one_locked(&keyboard_waiters, 0);
 }
 
 static int queue_pop(key_event *event)
@@ -354,7 +358,10 @@ void keyboard_irq_handler(void)
 
     unsigned char byte = io_in8(DATA_PORT);
     if (status & 0xE0u) return;
-    if (led_response(byte)) return;
+    if (led_response(byte)) {
+        (void)task_wait_wake_one_locked(&keyboard_waiters, 0);
+        return;
+    }
 
     key_event event;
     if (keyboard_decode_byte(byte, &event)) queue_push(event);
@@ -362,24 +369,33 @@ void keyboard_irq_handler(void)
 
 int keyboard_wait_event(key_event *event, unsigned int deadline)
 {
+    unsigned int flags = task_irq_save();
+    if (!event || !task_blocking_allowed_locked(flags)) {
+        task_irq_restore(flags);
+        return 0;
+    }
     for (;;) {
-        /* Queue and LED state share one critical section with IRQ1. */
-        __asm__ volatile ("cli" ::: "memory");
-
+        /* Check, enqueue and block atomically against IRQ1. The wait
+           returns with IF still clear, even after a timeout or signal. */
         if (led_dirty || led_state != LED_IDLE)
             led_service(io_in8(STATUS_PORT));
 
         if (queue_pop(event)) {
-            __asm__ volatile ("sti" ::: "memory");
+            task_irq_restore(flags);
             return 1;
         }
-        if (timer_deadline_reached(timer_ticks(), deadline)) {
-            __asm__ volatile ("sti" ::: "memory");
+        unsigned int now = timer_ticks();
+        if (timer_deadline_reached(now, deadline)) {
+            task_irq_restore(flags);
             return 0;
         }
 
-        /* IRQ0 wakes idle waits even during an LED transaction.
-         * STI's interrupt shadow protects the empty-check/sleep sequence. */
-        __asm__ volatile ("sti; hlt" ::: "memory");
+        /* During active LED work, retry controller readiness within a
+           tick; otherwise sleep until keyboard IRQ or refresh deadline. */
+        unsigned int wait = deadline - now;
+        if ((led_dirty || led_state != LED_IDLE) && wait > 1u) wait = 1u;
+        task_wait_result result = task_wait_locked(&keyboard_waiters, wait, flags, 0);
+        if (result != TASK_WAIT_OK && result != TASK_WAIT_TIMEOUT)
+            interrupts_panic("Keyboard task wait failed");
     }
 }

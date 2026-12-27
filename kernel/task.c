@@ -3,8 +3,8 @@
 #include "pmm.h"
 #include "interrupts.h"
 #include "timer.h"
+#include "sync.h"
 
-#define TASK_IF 0x200u
 #define TASK_CANARY 0x5354414Bu
 #define TASK_LOW_PAD 16u
 #define TASK_ROOT_LOW 0x80000u
@@ -30,6 +30,10 @@ typedef struct {
     task_entry entry;
     void *arg;
     unsigned int wake_tick, cpu_ticks;
+    task_wait_queue *wait_queue;
+    const unsigned int *wait_owner;
+    unsigned int wait_timed, held_mutexes;
+    task_wait_result wait_result;
 } task_control_block;
 
 static task_control_block root_task;
@@ -43,13 +47,15 @@ static unsigned int task_idle_slot = NO_SLOT;
 static unsigned int task_slice, task_preemptions, task_wakeups, task_sleeps;
 static unsigned int task_idle_ticks, task_total_ticks, task_deferred_ticks;
 static unsigned int preempt_depth;
+static unsigned int task_blocks, task_signals, task_timeouts;
+static sync_mutex task_demo_mutex;
 /* Assembly probe accesses these two volatile words by symbol. */
 volatile unsigned int task_probe_entered, task_probe_release;
 static volatile unsigned int task_probe_result;
 extern int task_irq_register_probe(void);
 extern int task_register_probe(void);
 
-static unsigned int task_irq_save(void)
+unsigned int task_irq_save(void)
 {
 #ifdef SNAROS_SCHED_TEST
     return task_test_irq_save();
@@ -60,7 +66,7 @@ static unsigned int task_irq_save(void)
 #endif
 }
 
-static void task_irq_restore(unsigned int flags)
+void task_irq_restore(unsigned int flags)
 {
 #ifdef SNAROS_SCHED_TEST
     task_test_irq_restore(flags & TASK_IF);
@@ -122,6 +128,129 @@ static unsigned int task_find_slot(unsigned int id)
     return TASK_MAX_TASKS;
 }
 
+int task_blocking_allowed_locked(unsigned int flags)
+{
+    return task_runtime_enabled && (flags & TASK_IF) && !preempt_depth &&
+           task_current_slot != task_idle_slot &&
+           task_slots[task_current_slot]->state == TASK_RUNNING;
+}
+
+/* Follow live owner fields rather than cached IDs, since a direct mutex
+   handoff can change who the remaining FIFO waiters depend on. */
+static int task_wait_cycle(const unsigned int *owner)
+{
+    unsigned int current = task_slots[task_current_slot]->id;
+    for (unsigned int n = 0; owner && n < TASK_MAX_TASKS; ++n) {
+        unsigned int id = *owner;
+        if (id == TASK_NO_OWNER) return 0;
+        if (id == current) return 1;
+        unsigned int slot = task_find_slot(id);
+        if (slot == NO_SLOT || task_slots[slot]->state == TASK_ZOMBIE)
+            interrupts_panic("Invalid mutex wait owner");
+        const task_control_block *t = task_slots[slot];
+        owner = t->state == TASK_BLOCKED ? t->wait_owner : 0;
+    }
+    return owner != 0; /* bounded; never chase an unbounded owner chain */
+}
+
+static int task_wait_member(const task_control_block *t)
+{
+    const task_wait_queue *q = t->wait_queue;
+    if (!q || !q->count || q->count > TASK_MAX_TASKS) return 0;
+    unsigned int matches = 0;
+    for (unsigned int i = 0; i < q->count; ++i) {
+        unsigned int slot = task_find_slot(q->ids[i]);
+        if (slot == NO_SLOT || task_slots[slot]->state != TASK_BLOCKED ||
+            task_slots[slot]->wait_queue != q) return 0;
+        if (q->ids[i] == t->id) ++matches;
+        for (unsigned int j = 0; j < i; ++j)
+            if (q->ids[i] == q->ids[j]) return 0;
+    }
+    return matches == 1;
+}
+
+static void task_wait_complete_locked(task_control_block *t, task_wait_result result)
+{
+    if (t->state != TASK_BLOCKED || !task_wait_member(t) ||
+        t->wait_result != TASK_WAIT_PENDING)
+        interrupts_panic("Wait queue membership corrupt");
+    task_wait_queue *q = t->wait_queue;
+    unsigned int i = 0;
+    while (q->ids[i] != t->id) ++i;
+    while (i + 1u < q->count) {
+        q->ids[i] = q->ids[i + 1u];
+        ++i;
+    }
+    q->ids[--q->count] = 0;
+    t->wait_queue = 0;
+    t->wait_owner = 0;
+    t->wait_timed = 0;
+    t->wait_result = result;
+    t->state = TASK_READY;
+    if (result == TASK_WAIT_OK) ++task_signals;
+    else ++task_timeouts;
+}
+
+int task_wait_wake_one_locked(task_wait_queue *q, unsigned int *woken_id)
+{
+    if (!q || !q->count) return 0;
+    if (q->count > TASK_MAX_TASKS) interrupts_panic("Wait queue overflow");
+    unsigned int id = q->ids[0], slot = task_find_slot(id);
+    if (slot == NO_SLOT || task_slots[slot]->wait_queue != q)
+        interrupts_panic("Invalid wait queue head");
+    task_wait_complete_locked(task_slots[slot], TASK_WAIT_OK);
+    if (woken_id) *woken_id = id;
+    return 1;
+}
+
+task_wait_result task_wait_locked(task_wait_queue *q, unsigned int timeout,
+                                  unsigned int flags, const unsigned int *owner)
+{
+    if (!q || !task_blocking_allowed_locked(flags) ||
+        (timeout != TASK_WAIT_FOREVER && timeout > 0x7FFFFFFFu))
+        return TASK_WAIT_INVALID;
+    if (owner && task_wait_cycle(owner)) return TASK_WAIT_DEADLOCK;
+    if (!timeout) return TASK_WAIT_TIMEOUT;
+    task_control_block *t = task_slots[task_current_slot];
+    if (q->count >= TASK_MAX_TASKS || t->wait_queue ||
+        t->wait_result == TASK_WAIT_PENDING)
+        interrupts_panic("Invalid task wait insertion");
+    t->wait_queue = q;
+    t->wait_owner = owner;
+    t->wait_timed = timeout != TASK_WAIT_FOREVER;
+    t->wake_tick = timer_ticks() + timeout;
+    t->wait_result = TASK_WAIT_PENDING;
+    q->ids[q->count++] = t->id;
+    t->state = TASK_BLOCKED;
+    ++task_blocks;
+    task_trap();
+    /* The saved software trap frame had IF clear. The caller still owns
+       the exclusion and can consume the grant before restoring flags. */
+    task_wait_result result = t->wait_result;
+    if (task_slots[task_current_slot] != t || t->state != TASK_RUNNING ||
+        t->wait_queue || (result != TASK_WAIT_OK && result != TASK_WAIT_TIMEOUT))
+        interrupts_panic("Invalid resumed wait");
+    t->wait_result = TASK_WAIT_TIMEOUT;
+    return result;
+}
+
+void task_mutex_transfer_locked(unsigned int old_id, unsigned int new_id)
+{
+    if (old_id != TASK_NO_OWNER) {
+        unsigned int slot = task_find_slot(old_id);
+        if (slot == NO_SLOT || !task_slots[slot]->held_mutexes)
+            interrupts_panic("Mutex owner accounting lost");
+        --task_slots[slot]->held_mutexes;
+    }
+    if (new_id != TASK_NO_OWNER) {
+        unsigned int slot = task_find_slot(new_id);
+        if (slot == NO_SLOT || task_slots[slot]->state == TASK_ZOMBIE ||
+            task_slots[slot]->held_mutexes == 0xFFFFFFFFu)
+            interrupts_panic("Invalid mutex owner transfer");
+        ++task_slots[slot]->held_mutexes;
+    }
+}
+
 /* A suspended frame must fit entirely in its own stack. POPAD ignores
    esp_saved; IRETD consumes the remaining three same-ring words. */
 static int frame_valid(const task_control_block *t, const interrupt_frame *f,
@@ -171,9 +300,14 @@ static int task_validate_locked(void)
             if (slot != task_current_slot) return 0;
             ++running;
         } else if (t->state != TASK_READY && t->state != TASK_ZOMBIE &&
-                   t->state != TASK_SLEEPING) {
+                   t->state != TASK_SLEEPING && t->state != TASK_BLOCKED) {
             return 0;
         }
+        if (t->state == TASK_BLOCKED) {
+            if (t->wait_result != TASK_WAIT_PENDING || !task_wait_member(t)) return 0;
+        } else if (t->wait_queue || t->wait_owner || t->wait_timed ||
+                   t->wait_result == TASK_WAIT_PENDING) return 0;
+        if (t->state == TASK_ZOMBIE && t->held_mutexes) return 0;
         if ((slot == 0 && t->state == TASK_ZOMBIE) ||
             (slot == task_idle_slot && t->state != TASK_READY && t->state != TASK_RUNNING) ||
             (slot && (!t->id || !t->entry)) || !task_stack_valid(slot, t))
@@ -233,7 +367,7 @@ static void task_release_pages(unsigned int low, unsigned int count)
 unsigned int task_create(task_entry entry, void *arg)
 {
     unsigned int flags = task_irq_save();
-    if (!task_initialized || !entry || !task_next_id) {
+    if (!task_initialized || !entry || !task_next_id || task_next_id == TASK_NO_OWNER) {
         task_irq_restore(flags);
         return 0;
     }
@@ -319,7 +453,8 @@ static interrupt_frame *task_switch_frame(interrupt_frame *frame, int timer)
         interrupts_panic("Outgoing interrupt frame/stack corrupt");
     from->frame = frame;
     if (from->state == TASK_RUNNING) from->state = TASK_READY;
-    else if (from->state != TASK_SLEEPING && from->state != TASK_ZOMBIE)
+    else if (from->state != TASK_SLEEPING && from->state != TASK_ZOMBIE &&
+             from->state != TASK_BLOCKED)
         interrupts_panic("Invalid outgoing task state");
     unsigned int next = task_next_ready();
     if (next == NO_SLOT) interrupts_panic("No runnable task or idle");
@@ -352,6 +487,9 @@ interrupt_frame *task_schedule_tick(interrupt_frame *frame)
             timer_deadline_reached(now, t->wake_tick)) {
             t->state = TASK_READY;
             ++task_wakeups;
+        } else if (t && t->state == TASK_BLOCKED && t->wait_timed &&
+                   timer_deadline_reached(now, t->wake_tick)) {
+            task_wait_complete_locked(t, TASK_WAIT_TIMEOUT);
         }
     }
     if (task_slice < TASK_QUANTUM_TICKS) ++task_slice;
@@ -415,6 +553,8 @@ __attribute__((noreturn)) void task_exit(void)
         task_current_slot == task_idle_slot || preempt_depth ||
         !task_validate_locked())
         interrupts_panic("Invalid task exit");
+    if (task_slots[task_current_slot]->held_mutexes)
+        interrupts_panic("Task exited while holding mutex");
     task_slots[task_current_slot]->state = TASK_ZOMBIE;
     task_trap();
     interrupts_panic("Terminated task resumed");
@@ -475,6 +615,9 @@ int task_get_stats(task_stats *out)
     s.total_ticks = task_total_ticks;
     s.current_ticks = task_slots[task_current_slot]->cpu_ticks;
     s.deferred_ticks = task_deferred_ticks;
+    s.blocks = task_blocks;
+    s.signals = task_signals;
+    s.timeouts = task_timeouts;
     for (unsigned int i = 0; i < TASK_MAX_TASKS; ++i) {
         const task_control_block *t = task_slots[i];
         if (!t || i == task_idle_slot) continue;
@@ -483,6 +626,7 @@ int task_get_stats(task_stats *out)
             ++s.active;
             if (t->state == TASK_READY) ++s.ready;
             if (t->state == TASK_SLEEPING) ++s.sleeping;
+            if (t->state == TASK_BLOCKED) ++s.blocked;
         }
     }
     *out = s;
@@ -641,11 +785,17 @@ static void task_demo_worker(void *arg)
 {
     volatile unsigned int *counter = arg;
     for (;;) {
-        /* CPU-bound burst longer than one quantum, no voluntary yield. */
+        if (sync_mutex_lock(&task_demo_mutex, TASK_WAIT_FOREVER) != TASK_WAIT_OK)
+            interrupts_panic("Demo mutex lock failed");
+        /* CPU-bound burst longer than one quantum, no voluntary yield.
+           Deliberately hold the mutex over a short sleep to create contention. */
         unsigned int deadline = timer_ticks() + TASK_QUANTUM_TICKS + 1u;
         while (!timer_deadline_reached(timer_ticks(), deadline)) {}
+        if (!task_sleep_ticks(2)) interrupts_panic("Demo critical sleep failed");
         ++*counter;
-        if (!task_sleep_ticks(8))
+        if (!sync_mutex_unlock(&task_demo_mutex))
+            interrupts_panic("Demo mutex unlock failed");
+        if (!task_sleep_ticks(3))
             interrupts_panic("Demo sleep failed");
     }
 }
@@ -654,6 +804,7 @@ int task_demo_start(void)
 {
     if (task_demo_started || !task_runtime_test_passed || task_current_slot)
         return 0;
+    sync_mutex_initialize(&task_demo_mutex);
     if (!task_create(task_demo_worker, (void *)&task_demo_a) ||
         !task_create(task_demo_worker, (void *)&task_demo_b))
         return 0;
