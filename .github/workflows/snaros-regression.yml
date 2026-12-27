@@ -19,7 +19,7 @@ jobs:
       - name: Strict build and hosted / QEMU regressions
         env:
           CROSS_CC: gcc
-          GAS: as
+          CROSS_AS: as
           CROSS_LD: ld
           CROSS_OBJCOPY: objcopy
         run: make regression

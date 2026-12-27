@@ -8,7 +8,7 @@ trap 'printf "\nPHASE 16 REGRESSION FAILED (line %s)\n" "$LINENO" >&2' ERR
 export LC_ALL=C
 # Distinct fresh variant directories prevent stale EXCEPTION_TEST reuse.
 # Override the tool names only for the separately reported CI compiler lane.
-build_flags=(AS="${NASM:-nasm}" GAS="${GAS:-i686-elf-as}" CC="${CROSS_CC:-i686-elf-gcc}" LD="${CROSS_LD:-i686-elf-ld}" OBJCOPY="${CROSS_OBJCOPY:-i686-elf-objcopy}" STRICT=1)
+build_flags=(AS="${NASM:-nasm}" GAS="${CROSS_AS:-i686-elf-as}" CC="${CROSS_CC:-i686-elf-gcc}" LD="${CROSS_LD:-i686-elf-ld}" OBJCOPY="${CROSS_OBJCOPY:-i686-elf-objcopy}" STRICT=1)
 git rev-parse HEAD > "$out/source-commit.txt"
 git status --short > "$out/source-status.txt"
 python3 scripts/phase16-source-audit.py > "$out/source-audit.json"
