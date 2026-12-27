@@ -6,15 +6,22 @@ LD64 ?= ld
 READELF64 ?= readelf
 QEMU64 ?= qemu-system-x86_64
 RAM ?= 256M
+CPU_TEST ?= 0
+ifneq ($(words $(CPU_TEST)),1)
+$(error CPU_TEST must be 0, 1, 2 or 3)
+endif
+ifeq ($(filter 0 1 2 3,$(CPU_TEST)),)
+$(error CPU_TEST must be 0, 1, 2 or 3)
+endif
 A64 := arch/x86_64
 INCLUDES := -I$(A64)/include -I$(A64)/uefi
 FLAGS64 := -m64 -march=x86-64 -std=gnu11 -ffreestanding -fpie -fvisibility=hidden \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -fno-ident -fno-builtin -fno-tree-loop-distribute-patterns -mno-red-zone \
-    -mgeneral-regs-only -Wall -Wextra -Werror -Os $(INCLUDES) -MMD -MP
-ASFLAGS64 := -m64 -fno-ident -fpie -mno-red-zone
-K64_C := $(A64)/kernel/kernel64.c $(A64)/kernel/boot64_validate.c
-K64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(K64_C)) $(BUILD)/kernel/entry.o
+    -mgeneral-regs-only -Wall -Wextra -Werror -Os $(INCLUDES) -MMD -MP -DSNAROS_CPU_TEST=$(CPU_TEST)
+ASFLAGS64 := -m64 -fno-ident -fpie -mno-red-zone $(INCLUDES) -MMD -MP
+K64_C := $(A64)/kernel/kernel64.c $(A64)/kernel/boot64_validate.c $(A64)/cpu/cpu64.c $(A64)/cpu/descriptors.c
+K64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(K64_C)) $(BUILD)/kernel/entry.o $(BUILD)/cpu/isr.o $(BUILD)/cpu/tables.o $(BUILD)/cpu/probes.o
 U64_C := $(A64)/uefi/loader.c $(A64)/uefi/elf64_load.c $(A64)/uefi/exit_boot.c
 U64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(U64_C)) $(BUILD)/uefi/handoff.o $(BUILD)/uefi/embed.o $(BUILD)/kernel/boot64_validate.o
 EFI := $(BUILD)/esp/EFI/BOOT/BOOTX64.EFI
@@ -23,6 +30,11 @@ IMAGE := $(BUILD)/snarOS-uefi.img
 all: image
 binaries: $(EFI)
 image: $(IMAGE)
+$(BUILD)/.cpu-test-$(CPU_TEST):
+	mkdir -p $(@D)
+	rm -f $(BUILD)/.cpu-test-*
+	touch $@
+$(BUILD)/kernel/kernel64.o: $(BUILD)/.cpu-test-$(CPU_TEST)
 $(BUILD)/%.o: $(A64)/%.c Makefile $(A64)/target.mk
 	mkdir -p $(@D)
 	$(CC64) $(FLAGS64) -c $< -o $@
@@ -42,10 +54,18 @@ $(IMAGE): $(EFI) scripts/phase18-image.sh
 	bash scripts/phase18-image.sh $(EFI) $@
 audit: binaries
 	python3 scripts/phase18-audit.py $(BUILD)
+	python3 scripts/phase19-audit.py $(BUILD)
 host-test: binaries
 	bash scripts/phase18-host-test.sh $(BUILD)
+	bash scripts/phase19-host-test.sh $(BUILD)
 regression: all audit host-test
+	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)
+	@set -e; for variant in 1 2 3; do \
+	    $(MAKE) ARCH=x86_64 BUILD=$(BUILD)/phase19-fault-$$variant CPU_TEST=$$variant all audit; \
+	    QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)/phase19-fault-$$variant --fault $$variant; \
+	done
+	@echo "PHASE 19 CPU REGRESSION PASS"
 run: all
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --run $(BUILD) --ram $(RAM)
 info: all

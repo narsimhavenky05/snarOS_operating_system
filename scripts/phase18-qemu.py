@@ -23,41 +23,78 @@ def firmware():
             if all(p.is_file() for p in pair):return pair
     raise SystemExit("Non-Secure-Boot OVMF CODE/VARS pair not found. Install ovmf or set both paths.")
 
-MARKERS=("SNAROS P18 UEFI ENTRY","SNAROS P18 ELF64 LOADED","SNAROS P18 EXIT_BOOT_SERVICES OK",
-         "SNAROS P18 KERNEL64 ENTRY","SNAROS P18 LONG MODE OK","SNAROS P18 STACK AND SECTIONS OK",
-         "SNAROS P18 MEMORY MAP OK","SNAROS P18 GOP OK","PHASE 18 X86_64 UEFI BOOT PASS")
+PREAMBLE=("SNAROS P18 UEFI ENTRY","SNAROS P18 ELF64 LOADED","SNAROS P18 EXIT_BOOT_SERVICES OK",
+          "SNAROS P18 KERNEL64 ENTRY","SNAROS P18 LONG MODE OK","SNAROS P18 STACK AND SECTIONS OK",
+          "SNAROS P18 MEMORY MAP OK","SNAROS P19 CPU FEATURES OK","SNAROS P19 GDT TSS OK",
+          "SNAROS P19 IDT OK","SNAROS P19 BREAKPOINT OK","SNAROS P19 IST OK")
+MARKERS=PREAMBLE+("SNAROS P18 GOP OK","PHASE 19 CPU FOUNDATION PASS","PHASE 18 X86_64 UEFI BOOT PASS")
+FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
 
-def boot(build,ram,test):
+def ordered(content,markers):
+    pos=-1
+    for marker in markers:
+        pos=content.find(marker,pos+1)
+        if pos<0:raise RuntimeError("Missing/out-of-order marker "+marker)
+
+def check_fault(content,variant):
+    vector,error=FAULTS[variant]
+    ordered(content,PREAMBLE+(f"SNAROS P19 FATAL TEST=0x{variant:016x}","SNAROS P19 PANIC",
+        f"VECTOR=0x{vector:016x}",f"ERROR=0x{error:016x}","RIP=0x","RSP=0x","CS=0x","SS=0x",
+        "RFLAGS=0x","FRAME=0x","RAX=0x","R15=0x","SNAROS P19 HALTED"))
+    if any(marker in content for marker in MARKERS[-2:]):
+        raise RuntimeError("Fatal test incorrectly reached success")
+    for name in ("RIP","RSP","FRAME"):
+        match=re.search(rf"(?m)^{name}=0x([0-9a-f]{{16}})$",content)
+        if not match or not int(match[1],16):raise RuntimeError("Invalid panic "+name)
+    print(f"PASS: fatal variant {variant}; vector {vector}, error {error:#x}, diagnostic halt")
+
+def boot(build,ram,test,fault=0):
     code,template=firmware()
     image=(build/"snarOS-uefi.img").resolve()
     if not image.is_file():raise SystemExit("Missing UEFI disk image.")
     log=(build/f"serial-{ram}.log").resolve()
-    log.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory(prefix="ovmf-",dir=build) as tmp:
-        var=Path(tmp)/"vars.fd";shutil.copyfile(template,var)
+    qlog=(build/f"qemu-{ram}.log").resolve()
+    log.unlink(missing_ok=True);qlog.unlink(missing_ok=True)
+    # Keep emulator I/O off Windows-mounted paths. Retain logs in BUILD even on failure.
+    with tempfile.TemporaryDirectory(prefix="snaros64-") as tmp:
+        tmp=Path(tmp)
+        var=tmp/"vars.fd";shutil.copyfile(template,var)
+        disk=tmp/"snarOS-uefi.img";shutil.copyfile(image,disk)
+        temporary_log=tmp/"serial.log"
         cmd=[os.environ.get("QEMU64","qemu-system-x86_64"),"-machine","q35","-m",ram,
              "-no-reboot","-no-shutdown","-vga","std",
              "-drive",f"if=pflash,format=raw,readonly=on,file={code.resolve()}",
-             "-drive",f"if=pflash,format=raw,file={var.resolve()}",
-             "-drive",f"if=none,id=snaros,format=raw,readonly=on,file={image}",
+             "-drive",f"if=pflash,format=raw,file={var}",
+             "-drive",f"if=none,id=snaros,format=raw,readonly=on,file={disk}",
              "-device","virtio-blk-pci,drive=snaros,bootindex=1",
-             "-serial",f"file:{log}","-monitor","none"]
+             "-serial",f"file:{temporary_log}","-monitor","none"]
         if not test:
-            print("Serial log:",log,flush=True)
-            return subprocess.call(cmd)
+            print("Serial log (copied on exit):",log,flush=True)
+            try:return subprocess.call(cmd)
+            finally:
+                if temporary_log.exists():shutil.copyfile(temporary_log,log)
         cmd+=["-display","none"]
-        with (build/f"qemu-{ram}.log").open("w") as err:
-            proc=subprocess.Popen(cmd,stdout=err,stderr=err)
+        temporary_qlog=tmp/"qemu.log"
+        with temporary_qlog.open("w") as err:
+            proc=None
             try:
+                proc=subprocess.Popen(cmd,stdout=err,stderr=err)
                 deadline=time.monotonic()+90
                 while time.monotonic()<deadline:
-                    content=log.read_text(errors="replace") if log.exists() else ""
-                    if "SNAROS P18 FAIL" in content:raise RuntimeError("Loader/kernel reported failure")
+                    content=temporary_log.read_text(errors="replace") if temporary_log.exists() else ""
+                    if "SNAROS P18 FAIL" in content or "SNAROS P19 FAIL" in content:
+                        raise RuntimeError("Loader/kernel reported failure")
+                    if not fault and "SNAROS P19 PANIC" in content:
+                        raise RuntimeError("Unexpected CPU panic during normal boot")
+                    if fault and "SNAROS P19 HALTED" in content:
+                        time.sleep(.2)
+                        content=temporary_log.read_text(errors="replace")
+                        if proc.poll() is not None:raise RuntimeError("QEMU exited during fatal test")
+                        check_fault(content,fault)
+                        return 0
                     if MARKERS[-1] in content:
-                        pos=-1
-                        for marker in MARKERS:
-                            pos=content.find(marker,pos+1)
-                            if pos<0:raise RuntimeError("Missing/out-of-order marker "+marker)
+                        if fault:raise RuntimeError("Expected fatal exception, got normal boot")
+                        ordered(content,MARKERS)
                         match=re.search(r"SNAROS P18 CONVENTIONAL PAGES 0x([0-9a-f]{16})",content)
                         if not match or int(match[1],16)==0:raise RuntimeError("No conventional memory")
                         print(f"PASS: OVMF boot {ram}; conventional pages 0x{match[1]}")
@@ -65,22 +102,31 @@ def boot(build,ram,test):
                     if proc.poll() is not None:raise RuntimeError(f"QEMU exited with {proc.returncode}")
                     time.sleep(.2)
                 raise RuntimeError("QEMU timeout waiting for final marker")
-            except RuntimeError as exc:
-                print(log.read_text(errors="replace") if log.exists() else "(no serial output)")
-                raise SystemExit(f"{exc}; logs: {log}, {build}/qemu-{ram}.log")
+            except (RuntimeError,OSError) as exc:
+                print(temporary_log.read_text(errors="replace") if temporary_log.exists() else "(no serial output)")
+                raise SystemExit(f"{exc}; logs: {log}, {qlog}")
             finally:
-                proc.terminate()
-                try:proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+                    try:proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:proc.kill();proc.wait()
+                for src,dest in ((temporary_log,log),(temporary_qlog,qlog)):
+                    if src.exists():shutil.copyfile(src,dest)
 
 def main():
     p=argparse.ArgumentParser()
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--test",action="store_true");mode.add_argument("--run",action="store_true")
-    p.add_argument("build",type=Path);p.add_argument("--ram",default="256M");a=p.parse_args()
-    if a.test:
+    p.add_argument("build",type=Path);p.add_argument("--ram",default="256M")
+    p.add_argument("--fault",type=int,choices=(1,2,3),default=0)
+    a=p.parse_args()
+    if a.fault and not a.test:p.error("--fault requires --test")
+    if a.fault:
+        boot(a.build,"128M",True,a.fault)
+    elif a.test:
         low=boot(a.build,"128M",True);high=boot(a.build,"512M",True)
         if high<=low:raise SystemExit("Memory-map growth check failed")
         print("PHASE 18 UEFI REGRESSION PASS")
+        print("PHASE 19 NORMAL CPU BOOT PASS")
     else:raise SystemExit(boot(a.build,a.ram,False))
 if __name__=="__main__":main()
