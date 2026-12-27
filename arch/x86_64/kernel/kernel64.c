@@ -3,6 +3,8 @@
 #include "cpu64.h"
 #include "pmm64.h"
 #include "vmm64.h"
+#include "heap64.h"
+#include "apic64.h"
 #ifndef SNAROS_CPU_TEST
 #define SNAROS_CPU_TEST 0
 #endif
@@ -67,12 +69,15 @@ void kernel64_main(const struct boot64 *b)
 #if SNAROS_CPU_TEST == 4
     vmm64_run_fatal_test();
 #endif
+    if(!heap64_boot_init()||!heap64_boot_self_test())fail("P22 HEAP");
+    if(!apic64_initialize()||!apic64_self_test())fail("P23 LOCAL APIC");
     if(b->flags&BOOT64_FRAMEBUFFER){
         draw(b);serial64_write("SNAROS P18 GOP OK\n");
     }else serial64_write("SNAROS P18 GOP UNAVAILABLE\n");
     serial64_write("PHASE 19 CPU FOUNDATION PASS\n");
     serial64_write("PHASE 20 PHYSICAL MEMORY PASS\n");
     serial64_write("PHASE 21 VIRTUAL MEMORY PASS\n");
+    serial64_write("PHASE 22 HEAP PASS\nPHASE 23 LOCAL APIC PASS\n");
     serial64_write("PHASE 18 X86_64 UEFI BOOT PASS\n");
     halt64();
 }

@@ -1,6 +1,7 @@
 #include "vmm64.h"
 #include "pmm64.h"
 #include "serial64.h"
+#include "heap64.h"
 
 /* Permanently reserved loader-owned BSS. No physical frame dereferences until
    the new direct map is live. One CPU, IF=0, no runtime firmware calls. */
@@ -209,4 +210,82 @@ void vmm64_run_fatal_test(void)
     serial64_write("SNAROS P21 FATAL PAGE FAULT\n");
     vmm64_probe_read(VMM64_FATAL_VA);
     serial64_write("SNAROS P18 FAIL P21 FATAL TEST RETURNED\n");halt64();
+}
+
+/* Heap backing pages have exactly one high-half heap alias and their existing
+   PMM direct alias, both RW/NX. Caller runs with interrupts disabled. */
+static size_t heap_committed;
+static size_t last_rolled_back;
+static uint64_t heap_frames[HEAP64_CAPACITY/4096];
+static __attribute__((noreturn)) void backing_failure(void)
+{
+    serial64_write("SNAROS P18 FAIL P22 VMM ROLLBACK\n");halt64();
+}
+static int heap_extend_internal(size_t offset,size_t bytes,size_t fail_at)
+{
+    struct pmm64 *p=pmm64_boot_state();
+    const uint64_t rw=VMM64_RW|VMM64_NX;
+    if(!active||!p||(flags64()&512)||offset!=heap_committed||!bytes||
+       (bytes&4095)||offset>HEAP64_CAPACITY||bytes>HEAP64_CAPACITY-offset)return 0;
+    size_t i=0;
+    last_rolled_back=0;
+    for(;i<bytes;i+=4096){
+        if(i==fail_at)break; /* deterministic boot-only rollback rehearsal */
+        uint64_t physical,va=HEAP64_BASE+offset+i;
+        if(mapped(va)||!pmm64_alloc(p,1,1,0,&physical))break;
+        if(!check_mapping(physical,physical,rw)||!map_live(va,physical,rw)){
+            if(!pmm64_free(p,physical,1))backing_failure();
+            break;
+        }
+        heap_frames[(offset+i)/4096]=physical;
+        volatile uint64_t *dst=(volatile uint64_t *)(uintptr_t)va;
+        for(size_t k=0;k<4096/sizeof(uint64_t);k++)dst[k]=0;
+    }
+    if(i!=bytes){
+        last_rolled_back=i;
+        while(i){
+            i-=4096;size_t index=(offset+i)/4096;
+            uint64_t pa=heap_frames[index];
+            if(!unmap_live(HEAP64_BASE+offset+i,pa)||!pmm64_free(p,pa,1))backing_failure();
+            heap_frames[index]=0;
+        }
+        return 0;
+    }
+    heap_committed+=bytes;return 1;
+}
+int vmm64_heap_extend(size_t offset,size_t bytes)
+{return heap_extend_internal(offset,bytes,SIZE_MAX);}
+int vmm64_heap_rollback_self_test(void)
+{
+    struct pmm64 *p=pmm64_boot_state();struct pmm64_stats before,after;
+    unsigned used=kernel_vmm.used;
+    if(!active||heap_committed||!pmm64_stats(p,&before))return 0;
+    if(heap_extend_internal(0,4*4096,2*4096))return 0;
+    if(last_rolled_back!=2*4096||heap_committed||kernel_vmm.used!=used||!pmm64_stats(p,&after)||!pmm64_check(p)||
+       before.free_frames!=after.free_frames||before.allocated_frames!=after.allocated_frames)return 0;
+    for(unsigned i=0;i<4;i++)if(heap_frames[i]||mapped(HEAP64_BASE+i*4096))return 0;
+    return 1;
+}
+int vmm64_heap_check(size_t committed)
+{
+    struct pmm64 *p=pmm64_boot_state();
+    if(!active||!p||committed!=heap_committed||committed>HEAP64_CAPACITY||(committed&4095))return 0;
+    for(size_t i=0;i<committed/4096;i++){
+        uint64_t pa=heap_frames[i];
+        if(!pmm64_is_allocated(p,pa)||!check_mapping(HEAP64_BASE+i*4096,pa,VMM64_RW|VMM64_NX))return 0;
+        for(size_t j=0;j<i;j++)if(heap_frames[j]==pa)return 0;
+    }
+    return !mapped(HEAP64_BASE+committed);
+}
+int vmm64_map_lapic(uint64_t physical)
+{
+    struct pmm64 *p=pmm64_boot_state();
+    if(!active||!p||(flags64()&512)||!physical||(physical&4095)||
+       pmm64_is_managed(p,physical)||mapped(physical)||mapped(VMM64_LAPIC_VA))return 0;
+    uint64_t pat=rdmsr(0x277),uc=0;
+    unsigned i;
+    for(i=0;i<4;i++)if(((pat>>(8*i))&255)==0){uc=(uint64_t)i<<3;break;}
+    if(i==4)return 0;
+    uint64_t perms=VMM64_RW|VMM64_NX|uc;
+    return map_live(VMM64_LAPIC_VA,physical,perms)&&check_mapping(VMM64_LAPIC_VA,physical,perms);
 }

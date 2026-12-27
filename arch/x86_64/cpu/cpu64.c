@@ -1,6 +1,7 @@
 #include "cpu64.h"
 #include "serial64.h"
 #include "vmm64.h"
+#include "apic64.h"
 
 /* Bootstrap CPU only. Firmware paging remains active; these objects live in
    the loader-reserved kernel image, not in UEFI pool allocations. */
@@ -145,6 +146,9 @@ void cpu64_dispatch(struct cpu64_frame *f)
         completed=want;armed=0;return;
     }
     if(f->vector==14&&vmm64_handle_fault(f))return;
+    if(f->vector>=32&&(uint16_t)f->cs==CPU64_CODE_SELECTOR&&(uint16_t)f->ss==CPU64_DATA_SELECTOR&&
+       cpu64_range_contains(stack_low,stack_high,(uintptr_t)f,sizeof *f)&&
+       cpu64_range_contains(stack_low,stack_high,f->rsp,1)&&apic64_handle_irq(f))return;
     panic(f);
 }
 int cpu64_self_test(void)

@@ -27,7 +27,7 @@ PREAMBLE=("SNAROS P18 UEFI ENTRY","SNAROS P18 ELF64 LOADED","SNAROS P18 EXIT_BOO
           "SNAROS P18 KERNEL64 ENTRY","SNAROS P18 LONG MODE OK","SNAROS P18 STACK AND SECTIONS OK",
           "SNAROS P18 MEMORY MAP OK","SNAROS P19 CPU FEATURES OK","SNAROS P19 GDT TSS OK",
           "SNAROS P19 IDT OK","SNAROS P19 BREAKPOINT OK","SNAROS P19 IST OK")
-SUCCESS_MARKERS=("PHASE 19 CPU FOUNDATION PASS","PHASE 20 PHYSICAL MEMORY PASS","PHASE 21 VIRTUAL MEMORY PASS","PHASE 18 X86_64 UEFI BOOT PASS")
+SUCCESS_MARKERS=("PHASE 19 CPU FOUNDATION PASS","PHASE 20 PHYSICAL MEMORY PASS","PHASE 21 VIRTUAL MEMORY PASS","PHASE 22 HEAP PASS","PHASE 23 LOCAL APIC PASS","PHASE 18 X86_64 UEFI BOOT PASS")
 MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P20 PMM MANAGED FRAMES ","SNAROS P20 PMM FREE FRAMES ",
     "SNAROS P20 PMM ALLOCATED FRAMES ","SNAROS P20 PMM STRESS OK",
@@ -36,7 +36,12 @@ MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P21 ROOT ", "SNAROS P21 TABLE PAGES ", "SNAROS P21 TABLES READY",
     "SNAROS P21 CR3 NX WP OK", "SNAROS P21 ALIAS TLB OK", "SNAROS P21 NOT PRESENT FAULT OK",
     "SNAROS P21 WRITE PROTECT FAULT OK", "SNAROS P21 NX FAULT OK",
-    "SNAROS P21 FRAME AND TABLE RECLAIM OK", "SNAROS P18 GOP OK")+SUCCESS_MARKERS
+    "SNAROS P21 FRAME AND TABLE RECLAIM OK",
+     "SNAROS P22 BACKING ROLLBACK OK","SNAROS P22 GROW AND REALLOC OK","SNAROS P22 HEAP BYTES ","SNAROS P22 HEAP FRAMES ",
+    "SNAROS P22 STRESS AND OWNERSHIP OK","SNAROS P23 LEGACY PIC MASKED",
+    "SNAROS P23 APIC MODE ","SNAROS P23 APIC ID ","SNAROS P23 APIC VERSION ",
+    "SNAROS P23 LOCAL APIC CONFIG OK","SNAROS P23 SPURIOUS NO EOI OK",
+    "SNAROS P23 SELF IPI COUNT ","SNAROS P23 REAL IRQ EOI OK","SNAROS P18 GOP OK")+SUCCESS_MARKERS
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
 
 def ordered(content,markers):
@@ -48,7 +53,7 @@ def ordered(content,markers):
 def check_fault(content,variant):
     if variant==4:
         vector,error=14,0
-        prefix=MARKERS[:MARKERS.index("SNAROS P18 GOP OK")]+("SNAROS P21 FATAL PAGE FAULT",)
+        prefix=MARKERS[:MARKERS.index("SNAROS P22 BACKING ROLLBACK OK")]+("SNAROS P21 FATAL PAGE FAULT",)
     else:
         vector,error=FAULTS[variant]
         prefix=PREAMBLE+(f"SNAROS P19 FATAL TEST=0x{variant:016x}",)
@@ -85,6 +90,17 @@ def check_normal(content):
     tables=hexfield("SNAROS P21 TABLE PAGES ")
     if not (root and root%4096==0 and 4<=tables<=512):
         raise RuntimeError("Invalid page-table root or pool usage")
+    heap=hexfield("SNAROS P22 HEAP BYTES ")
+    frames=hexfield("SNAROS P22 HEAP FRAMES ")
+    mode=hexfield("SNAROS P23 APIC MODE ")
+    apic_id=hexfield("SNAROS P23 APIC ID ")
+    version=hexfield("SNAROS P23 APIC VERSION ")
+    count=hexfield("SNAROS P23 SELF IPI COUNT ")
+    if not (16384<heap<=16*1024**2 and heap%4096==0 and frames==heap//4096 and frames<=free):
+        raise RuntimeError("Invalid heap backing accounting")
+    if not (mode in (1,2) and apic_id<=(255 if mode==1 else 0xffffffff) and
+            0x10<=(version&255)<255 and 3<=((version>>16)&255)<=6 and count==2):
+        raise RuntimeError("Invalid APIC mode, version or real IRQ count")
     return conventional,managed
 def check_growth(low,high):
     if high[0]<=low[0] or high[1]<=low[1]:
@@ -137,7 +153,7 @@ def boot(build,ram,test,fault=0):
                     if MARKERS[-1] in content:
                         if fault:raise RuntimeError("Expected fatal exception, got normal boot")
                         conventional,managed=check_normal(content)
-                        print(f"PASS: OVMF boot {ram}; conventional frames {conventional}, managed/free frames {managed}")
+                        print(f"PASS: OVMF boot {ram}; conventional frames {conventional}, managed frames {managed}")
                         return conventional,managed
                     if proc.poll() is not None:raise RuntimeError(f"QEMU exited with {proc.returncode}")
                     time.sleep(.2)
@@ -170,5 +186,7 @@ def main():
         print("PHASE 19 NORMAL CPU BOOT PASS")
         print("PHASE 20 PMM QEMU BOOT PASS")
         print("PHASE 21 VMM QEMU BOOT PASS")
+        print("PHASE 22 HEAP QEMU BOOT PASS")
+        print("PHASE 23 LOCAL APIC QEMU BOOT PASS")
     else:raise SystemExit(boot(a.build,a.ram,False))
 if __name__=="__main__":main()

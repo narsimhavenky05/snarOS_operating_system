@@ -34,4 +34,11 @@ int vmm64_boot_init(const struct boot64 *boot);
 int vmm64_boot_self_test(void);
 int vmm64_handle_fault(struct cpu64_frame *f);
 __attribute__((noreturn)) void vmm64_run_fatal_test(void);
+/* Narrow, subsystem-owned live mappings. Heap grows only at its committed
+   suffix; Local APIC maps one reserved MMIO page, never a PMM data frame. */
+int vmm64_heap_extend(size_t offset,size_t bytes);
+int vmm64_heap_check(size_t committed);
+int vmm64_heap_rollback_self_test(void);
+#define VMM64_LAPIC_VA UINT64_C(0xffffb00000000000)
+int vmm64_map_lapic(uint64_t physical);
 #endif
