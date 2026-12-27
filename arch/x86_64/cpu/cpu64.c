@@ -2,6 +2,9 @@
 #include "serial64.h"
 #include "vmm64.h"
 #include "apic64.h"
+#include "platform64.h"
+#include "task64.h"
+#include "console64.h"
 
 /* Bootstrap CPU only. Firmware paging remains active; these objects live in
    the loader-reserved kernel image, not in UEFI pool allocations. */
@@ -124,7 +127,7 @@ static __attribute__((noreturn)) void panic(const struct cpu64_frame *f)
     if(f->vector==14){uint64_t cr2;__asm__ volatile("mov %%cr2,%0":"=r"(cr2));field("CR2=",cr2);}
     serial64_write("SNAROS P19 HALTED\n");halt64();
 }
-void cpu64_dispatch(struct cpu64_frame *f)
+struct cpu64_frame *cpu64_dispatch(struct cpu64_frame *f)
 {
     unsigned want=armed;
     uint64_t low=stack_low,high=stack_high,rip;
@@ -143,12 +146,18 @@ void cpu64_dispatch(struct cpu64_frame *f)
        (f->rflags&0x602u)==(2u|(df<<10))&&!(flags64()&0x600u)&&
        cpu64_range_contains(low,high,(uintptr_t)f,sizeof *f)&&
        cpu64_range_contains(stack_low,stack_high,f->rsp,1)){
-        completed=want;armed=0;return;
+        completed=want;armed=0;return f;
     }
-    if(f->vector==14&&vmm64_handle_fault(f))return;
+    if(f->vector==14&&vmm64_handle_fault(f))return f;
+    if(!f->error&&f->cs==8&&f->ss==16&&task64_frame_valid(f)){
+        if(f->vector==IRQ64_TIMER){timer64_irq();if(!apic64_external_eoi(IRQ64_TIMER))panic(f);return task64_schedule(f,1);}
+        if(f->vector==IRQ64_KEYBOARD){keyboard64_irq();if(!apic64_external_eoi(IRQ64_KEYBOARD))panic(f);return f;}
+        if(f->vector==IRQ64_YIELD)return task64_schedule(f,0);
+        if(f->vector==APIC64_SPURIOUS_VECTOR&&apic64_handle_irq(f))return f;
+    }
     if(f->vector>=32&&(uint16_t)f->cs==CPU64_CODE_SELECTOR&&(uint16_t)f->ss==CPU64_DATA_SELECTOR&&
        cpu64_range_contains(stack_low,stack_high,(uintptr_t)f,sizeof *f)&&
-       cpu64_range_contains(stack_low,stack_high,f->rsp,1)&&apic64_handle_irq(f))return;
+       cpu64_range_contains(stack_low,stack_high,f->rsp,1)&&apic64_handle_irq(f))return f;
     panic(f);
 }
 int cpu64_self_test(void)

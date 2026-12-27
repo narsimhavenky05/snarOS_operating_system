@@ -25,6 +25,7 @@ void *heap64_calloc(struct heap64 *,size_t,size_t);
 void *heap64_realloc(struct heap64 *,void *,size_t);
 int heap64_boot_init(void);
 int heap64_boot_self_test(void);
+/* Live wrappers serialize on one BSP and restore caller IF. No ISR allocation. */
 void *kmalloc(size_t);
 void kfree(void *);
 void *kcalloc(size_t,size_t);

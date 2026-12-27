@@ -5,6 +5,9 @@
 #include "vmm64.h"
 #include "heap64.h"
 #include "apic64.h"
+#include "platform64.h"
+#include "task64.h"
+#include "console64.h"
 #ifndef SNAROS_CPU_TEST
 #define SNAROS_CPU_TEST 0
 #endif
@@ -25,21 +28,6 @@ static int long_mode(void)
     __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(UINT32_C(0xc0000080)));
     (void)hi;
     return (cr0&UINT64_C(0x80000001))==UINT64_C(0x80000001)&&(cr4&(1u<<5))&&(lo&(1u<<10));
-}
-static uint32_t pixel(uint32_t format,unsigned r,unsigned g,unsigned bl)
-{
-    return format==BOOT64_RGBX?(r|(g<<8)|(bl<<16)):(bl|(g<<8)|(r<<16));
-}
-static void draw(const struct boot64 *b)
-{
-    volatile uint32_t *fb=(volatile uint32_t *)(uintptr_t)b->fb_base;
-    for(uint32_t y=0;y<b->height;y++)
-        for(uint32_t x=0;x<b->width;x++){
-            uint32_t col=pixel(b->pixel_format,12,22,38);
-            if(y>=b->height/3&&y<b->height/2&&x>=b->width/8&&x<b->width-b->width/8)
-                col=pixel(b->pixel_format,20,180,118);
-            fb[(uint64_t)y*b->stride+x]=col;
-        }
 }
 void kernel64_main(const struct boot64 *b)
 {
@@ -64,6 +52,7 @@ void kernel64_main(const struct boot64 *b)
     if(!pmm64_boot_init(b))fail("P20 PMM INIT");
     serial64_write("SNAROS P20 PMM MAP OK\n");
     if(!pmm64_boot_self_test())fail("P20 PMM SELF TEST");
+    if(!platform64_discover(b))fail("P24 ACPI");
     if(!vmm64_boot_init(b))fail("P21 VMM INIT");
     if(!vmm64_boot_self_test())fail("P21 VMM SELF TEST");
 #if SNAROS_CPU_TEST == 4
@@ -71,13 +60,17 @@ void kernel64_main(const struct boot64 *b)
 #endif
     if(!heap64_boot_init()||!heap64_boot_self_test())fail("P22 HEAP");
     if(!apic64_initialize()||!apic64_self_test())fail("P23 LOCAL APIC");
-    if(b->flags&BOOT64_FRAMEBUFFER){
-        draw(b);serial64_write("SNAROS P18 GOP OK\n");
-    }else serial64_write("SNAROS P18 GOP UNAVAILABLE\n");
+    if(!platform64_init())fail("P24 IOAPIC");
+    if(!timer64_prepare())fail("P25 TIMER");
+    if(!keyboard64_init())fail("P29 KEYBOARD");
+    if(!task64_init(b)||!task64_self_test())fail("P26-28 TASK SYNC");
+    console64_init(b);
+    if(b->flags&BOOT64_FRAMEBUFFER)serial64_write("SNAROS P18 GOP OK\n");
+    else serial64_write("SNAROS P18 GOP UNAVAILABLE\n");
     serial64_write("PHASE 19 CPU FOUNDATION PASS\n");
     serial64_write("PHASE 20 PHYSICAL MEMORY PASS\n");
     serial64_write("PHASE 21 VIRTUAL MEMORY PASS\n");
     serial64_write("PHASE 22 HEAP PASS\nPHASE 23 LOCAL APIC PASS\n");
     serial64_write("PHASE 18 X86_64 UEFI BOOT PASS\n");
-    halt64();
+    shell64_run();
 }

@@ -22,7 +22,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: snarOS-phase22-23-uefi
+          name: snarOS-phase24-30-uefi
           path: |
             build/x86_64/*.log
             build/x86_64/phase19-fault-*/*.log

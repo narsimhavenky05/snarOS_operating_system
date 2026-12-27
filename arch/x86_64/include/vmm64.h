@@ -41,4 +41,11 @@ int vmm64_heap_check(size_t committed);
 int vmm64_heap_rollback_self_test(void);
 #define VMM64_LAPIC_VA UINT64_C(0xffffb00000000000)
 int vmm64_map_lapic(uint64_t physical);
+#define VMM64_IOAPIC_VA UINT64_C(0xffffb10000000000)
+#define VMM64_HPET_VA UINT64_C(0xffffb20000000000)
+#define VMM64_TASK_VA UINT64_C(0xffffa10000000000)
+#define VMM64_TASK_SLOT (5*4096u)
+int vmm64_map_mmio(uint64_t va,uint64_t physical);
+int vmm64_task_stack(unsigned slot,uint64_t *low,uint64_t *high);
+int vmm64_task_release(unsigned slot);
 #endif

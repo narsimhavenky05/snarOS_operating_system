@@ -1,0 +1,41 @@
+#include "console64.h"
+#include "platform64.h"
+#include "task64.h"
+#include "pmm64.h"
+#include "serial64.h"
+static int equal(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
+static void execute(char *line)
+{
+    char *arg=line;while(*arg&&*arg!=' ')arg++;
+    if(*arg)*arg++=0;
+    while(*arg==' ')arg++;
+    if(!*line)return;
+    serial64_write("SNAROS P30 CMD ");serial64_write(line);serial64_write("\n");
+    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version\n");
+    else if(equal(line,"mem")){
+        struct pmm64_stats s;uint64_t f=irq64_save();int ok=pmm64_stats(pmm64_boot_state(),&s);irq64_restore(f);
+        if(ok){console64_write("Free frames: ");console64_number(s.free_frames);console64_write("\nAllocated frames: ");console64_number(s.allocated_frames);console64_write("\n");}
+    }else if(equal(line,"time")){console64_write("Timer ticks: ");console64_number(timer64_ticks());console64_write("\nPreemptions: ");console64_number(task64_preemptions());console64_write("\n");}
+    else if(equal(line,"ps")){
+        struct task64_info t[TASK64_MAX];task64_snapshot(t);
+        console64_write("ID STATE RUNS\n");
+        for(unsigned i=0;i<TASK64_MAX;i++)if(t[i].state){console64_number(i);console64_char(' ');console64_number(t[i].state);console64_char(' ');console64_number(t[i].runs);console64_char('\n');}
+    }else if(equal(line,"echo")){console64_write(arg);console64_char('\n');}
+    else if(equal(line,"clear"))console64_clear();
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 30\n");
+    else console64_write("Unknown command. Try help.\n");
+}
+void shell64_run(void)
+{
+    char line[128];unsigned n=0;
+    console64_write("snarOS x86-64\nKernel shell - type help\n");
+    serial64_write("SNAROS P30 SHELL READY\n");
+    console64_write("snarOS> ");
+    for(;;){
+        int c=keyboard64_get();
+        if(c<0){task64_sleep(1);continue;}
+        if(c=='\n'){console64_char('\n');line[n]=0;execute(line);n=0;console64_write("snarOS> ");}
+        else if(c=='\b'){if(n){n--;console64_char('\b');}}
+        else if(c>=32&&c<=126&&n<sizeof line-1){line[n++]=(char)c;console64_char((char)c);}
+    }
+}

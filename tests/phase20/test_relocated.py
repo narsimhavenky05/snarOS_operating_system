@@ -21,8 +21,8 @@ class Boot(c.Structure):
         ("map_base",U),("map_size",U),("map_capacity",U),("descriptor_size",U),
         ("descriptor_version",c.c_uint32),("reserved",c.c_uint32),
         ("fb_base",U),("fb_size",U),("width",c.c_uint32),("height",c.c_uint32),
-        ("stride",c.c_uint32),("pixel_format",c.c_uint32)]
-assert c.sizeof(Boot)==128
+        ("stride",c.c_uint32),("pixel_format",c.c_uint32),("rsdp",U)]
+assert c.sizeof(Boot)==136
 assert c.sizeof(State)==64
 file=Path(sys.argv[1])
 data=file.read_bytes()

@@ -32,13 +32,12 @@ ISR %vector
     pushq %r14
     pushq %r15
     cld
-    /* RBX is already saved; SysV requires the C callee to preserve RBX.
+    /* RAX returns the selected frame (possibly another task).
        Align before CALL independently of the interrupted RSP. */
-    movq %rsp,%rbx
     movq %rsp,%rdi
     andq $-16,%rsp
     call cpu64_dispatch
-    movq %rbx,%rsp
+    movq %rax,%rsp
     popq %r15
     popq %r14
     popq %r13

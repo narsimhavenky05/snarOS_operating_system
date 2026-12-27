@@ -2,6 +2,7 @@
 #include "vmm64.h"
 #include "pmm64.h"
 #include "serial64.h"
+#include "platform64.h"
 
 static struct heap64 kernel_heap;
 static __attribute__((used,noinline)) int grow(void *ctx,size_t off,size_t n)
@@ -19,15 +20,19 @@ int heap64_boot_init(void)
     __asm__ volatile("leaq grow(%%rip),%0":"=r"(callback));
     return heap64_init(&kernel_heap,(void *)(uintptr_t)HEAP64_BASE,HEAP64_CAPACITY,callback,0);
 }
-void *kmalloc(size_t n){return serialized()?heap64_alloc(&kernel_heap,n):0;}
+/* Single-BSP task-safe entry points. Preserve caller IF, and never block
+   or schedule while the allocator owns its page-table/bitmap transaction. */
+void *kmalloc(size_t n){uint64_t f=irq64_save();void *p=heap64_alloc(&kernel_heap,n);irq64_restore(f);return p;}
 void kfree(void *p)
 {
-    if(!serialized()||!heap64_free(&kernel_heap,p)){
+    uint64_t f=irq64_save();
+    if(!heap64_free(&kernel_heap,p)){
         serial64_write("SNAROS P18 FAIL P22 INVALID FREE\n");halt64();
     }
+    irq64_restore(f);
 }
-void *kcalloc(size_t n,size_t size){return serialized()?heap64_calloc(&kernel_heap,n,size):0;}
-void *krealloc(void *p,size_t n){return serialized()?heap64_realloc(&kernel_heap,p,n):0;}
+void *kcalloc(size_t n,size_t size){uint64_t f=irq64_save();void *p=heap64_calloc(&kernel_heap,n,size);irq64_restore(f);return p;}
+void *krealloc(void *p,size_t n){uint64_t f=irq64_save();void *q=heap64_realloc(&kernel_heap,p,n);irq64_restore(f);return q;}
 static void field(const char *s,uint64_t n){serial64_write(s);serial64_write("0x");serial64_hex(n);serial64_write("\n");}
 int heap64_boot_self_test(void)
 {

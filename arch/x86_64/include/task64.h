@@ -1,0 +1,25 @@
+#ifndef TASK64_H
+#define TASK64_H
+#include "cpu64.h"
+#define TASK64_MAX 8u
+enum task64_state {TASK64_UNUSED,TASK64_READY,TASK64_RUNNING,TASK64_SLEEP,TASK64_BLOCKED,TASK64_DONE};
+struct task64_info { unsigned state;uint64_t runs; };
+int task64_init(const struct boot64 *);
+int task64_create(void (*fn)(void));
+int task64_frame_valid(const struct cpu64_frame *);
+struct cpu64_frame *task64_schedule(struct cpu64_frame *,int timer);
+void task64_sleep(uint64_t ticks);
+void task64_yield(void);
+unsigned task64_current(void);
+void task64_block(const void *channel);
+unsigned task64_wake(const void *channel);
+unsigned task64_snapshot(struct task64_info *out);
+uint64_t task64_preemptions(void);
+int task64_self_test(void);
+struct sem64 {unsigned count;};
+struct mutex64 {unsigned owner;};
+void sem64_wait(struct sem64 *);
+int sem64_signal(struct sem64 *);
+int mutex64_lock(struct mutex64 *);
+int mutex64_unlock(struct mutex64 *);
+#endif

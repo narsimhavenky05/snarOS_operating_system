@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import json
 import subprocess
 import tempfile
 import time
@@ -41,7 +43,11 @@ MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P22 STRESS AND OWNERSHIP OK","SNAROS P23 LEGACY PIC MASKED",
     "SNAROS P23 APIC MODE ","SNAROS P23 APIC ID ","SNAROS P23 APIC VERSION ",
     "SNAROS P23 LOCAL APIC CONFIG OK","SNAROS P23 SPURIOUS NO EOI OK",
-    "SNAROS P23 SELF IPI COUNT ","SNAROS P23 REAL IRQ EOI OK","SNAROS P18 GOP OK")+SUCCESS_MARKERS
+    "SNAROS P23 SELF IPI COUNT ","SNAROS P23 REAL IRQ EOI OK",
+    "SNAROS P24 ACPI MADT IOAPIC OK","SNAROS P25 HPET CALIBRATION OK",
+    "SNAROS P24 ISA IRQ1 ROUTE OK","SNAROS P29 PS2 IRQ QUEUE READY",
+    "SNAROS P25 TIMER IRQ OK","SNAROS P25 TICKS ","SNAROS P26 GUARDED TASKS OK","SNAROS P27 PREEMPTION OK","SNAROS P27 SWITCHES ","SNAROS P28 SYNC OK","SNAROS P28 BLOCKS ",
+    "SNAROS P18 GOP OK")+SUCCESS_MARKERS+("SNAROS P30 SHELL READY",)
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
 
 def ordered(content,markers):
@@ -101,10 +107,53 @@ def check_normal(content):
     if not (mode in (1,2) and apic_id<=(255 if mode==1 else 0xffffffff) and
             0x10<=(version&255)<255 and 3<=((version>>16)&255)<=6 and count==2):
         raise RuntimeError("Invalid APIC mode, version or real IRQ count")
+    if hexfield("SNAROS P25 TICKS ")<3 or hexfield("SNAROS P27 SWITCHES ")<2 or hexfield("SNAROS P28 BLOCKS ")<2:
+        raise RuntimeError("Timer/scheduler/synchronization did not make progress")
     return conventional,managed
 def check_growth(low,high):
     if high[0]<=low[0] or high[1]<=low[1]:
         raise RuntimeError("Memory-map/PMM growth check failed")
+
+
+def shell_smoke(sockpath,log,proc):
+    # One key at a time: QEMU injects actual PS/2 make/release events.
+    def wait_for(markers):
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            content=log.read_text(errors="replace")
+            if "SNAROS P19 PANIC" in content or "SNAROS P18 FAIL" in content or proc.poll() is not None:
+                raise RuntimeError("Guest failed during shell test")
+            if all(m in content for m in markers):return
+            time.sleep(.1)
+        raise RuntimeError("Shell did not process real keyboard input: "+str(markers))
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
+        sock.settimeout(10);sock.connect(str(sockpath))
+        with sock.makefile("rwb") as stream:
+            def receive():
+                data=stream.readline()
+                if not data:raise RuntimeError("QMP disconnected")
+                return json.loads(data)
+            if "QMP" not in receive():raise RuntimeError("Missing QMP greeting")
+            def command(name,args=None):
+                msg={"execute":name}
+                if args is not None:msg["arguments"]=args
+                stream.write((json.dumps(msg)+"\n").encode());stream.flush()
+                while True:
+                    response=receive()
+                    if "error" in response:raise RuntimeError("QMP: "+str(response))
+                    if "return" in response:return response["return"]
+            command("qmp_capabilities")
+            for sequence,expected in [
+                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version"]),
+                (["e","c","h","o","spc","o","x","backspace","k","ret"],["SNAROS P30 CMD echo","\nok\n"]),
+                (["m","e","m","ret"],["SNAROS P30 CMD mem","Free frames: "]),
+                (["t","i","m","e","ret"],["SNAROS P30 CMD time","Timer ticks: "]),
+                (["p","s","ret"],["SNAROS P30 CMD ps","ID STATE RUNS"])]:
+                for key in sequence:
+                    command("human-monitor-command",{"command-line":"sendkey "+key+" 35"})
+                    time.sleep(.10)
+                wait_for(expected)
+    print("PASS: real QMP keyboard, IRQ1, backspace, shell help/echo/mem/time/ps")
 
 def boot(build,ram,test,fault=0):
     code,template=firmware()
@@ -132,6 +181,8 @@ def boot(build,ram,test,fault=0):
             finally:
                 if temporary_log.exists():shutil.copyfile(temporary_log,log)
         cmd+=["-display","none"]
+        qmp=tmp/"qmp.sock"
+        if not fault:cmd+=["-qmp",f"unix:{qmp},server=on,wait=off"]
         temporary_qlog=tmp/"qemu.log"
         with temporary_qlog.open("w") as err:
             proc=None
@@ -153,12 +204,13 @@ def boot(build,ram,test,fault=0):
                     if MARKERS[-1] in content:
                         if fault:raise RuntimeError("Expected fatal exception, got normal boot")
                         conventional,managed=check_normal(content)
+                        shell_smoke(qmp,temporary_log,proc)
                         print(f"PASS: OVMF boot {ram}; conventional frames {conventional}, managed frames {managed}")
                         return conventional,managed
                     if proc.poll() is not None:raise RuntimeError(f"QEMU exited with {proc.returncode}")
                     time.sleep(.2)
                 raise RuntimeError("QEMU timeout waiting for final marker")
-            except (RuntimeError,OSError) as exc:
+            except (RuntimeError,OSError,ValueError) as exc:
                 print(temporary_log.read_text(errors="replace") if temporary_log.exists() else "(no serial output)")
                 raise SystemExit(f"{exc}; logs: {log}, {qlog}")
             finally:

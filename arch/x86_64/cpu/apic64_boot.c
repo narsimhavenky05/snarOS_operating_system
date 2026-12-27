@@ -84,3 +84,15 @@ int apic64_self_test(void)
     field("SNAROS P23 SELF IPI COUNT ",delivered);
     serial64_write("SNAROS P23 REAL IRQ EOI OK\n");return 1;
 }
+
+uint32_t apic64_id(void){uint32_t id=lapic_read(0,APIC64_ID);return bus.x2?id:id>>24;}
+uint64_t apic64_physical(void){return msr_read(0x1b)&UINT64_C(0x000ffffffffff000);}
+void apic64_calibration_start(void){lapic_write(0,0x320,APIC64_MASK|0x40);lapic_write(0,0x3e0,3);lapic_write(0,0x380,UINT32_MAX);}
+uint32_t apic64_timer_current(void){return lapic_read(0,0x390);}
+void apic64_timer_stop(void){lapic_write(0,0x320,APIC64_MASK|0x40);lapic_write(0,0x380,0);}
+void apic64_timer_periodic(uint32_t count){lapic_write(0,0x3e0,3);lapic_write(0,0x320,(1u<<17)|0x40);lapic_write(0,0x380,count);}
+void apic64_allow_irqs(void){lapic_write(0,APIC64_TPR,0);}
+int apic64_external_eoi(unsigned vector){
+    if(!ready||(vector!=0x31&&vector!=0x40)||!apic64_in_service(&bus,vector))return 0;
+    lapic_write(0,APIC64_EOI,0);return !apic64_in_service(&bus,vector);
+}

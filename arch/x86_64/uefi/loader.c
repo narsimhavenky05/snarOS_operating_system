@@ -9,6 +9,19 @@ extern const uintptr_t efi_relocation_probe;
 extern __attribute__((noreturn)) void handoff64(uint64_t entry,struct boot64 *info,uint64_t stack_top);
 efi_status EFIAPI efi_main(efi_handle image,struct efi_system_table *st);
 static const struct efi_guid gop_guid={0x9042a9de,0x23dc,0x4a38,{0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a}};
+struct config_entry { struct efi_guid guid; void *table; };
+static const struct efi_guid acpi2={0x8868e871,0xe4f1,0x11d3,{0xbc,0x22,0x00,0x80,0xc7,0x3c,0x88,0x81}};
+static uint64_t capture_acpi(const struct efi_system_table *st)
+{
+    if(st->hdr.size<sizeof *st||!st->configuration_table||st->number_of_table_entries>4096)return 0;
+    const struct config_entry *entries=st->configuration_table;
+    for(uint64_t i=0;i<st->number_of_table_entries;i++){
+        const uint8_t *a=(const uint8_t *)&entries[i].guid,*b=(const uint8_t *)&acpi2;
+        unsigned j=0;while(j<16&&a[j]==b[j])j++;
+        if(j==16)return (uintptr_t)entries[i].table;
+    }
+    return 0;
+}
 static int range_ok(uint64_t base,uint64_t pages)
 {
     return base!=0&&!(base&4095)&&base<UINT64_C(0x800000000000)&&
@@ -74,6 +87,7 @@ efi_status EFIAPI efi_main(efi_handle image,struct efi_system_table *st)
     b->stack_size=SNAROS_STACK_PAGES*4096;b->map_base=map;
     b->map_capacity=SNAROS_MAP_PAGES*4096;
     capture_gop(bs,b);
+    b->rsdp=capture_acpi(st);
     serial64_write("SNAROS P18 ELF64 LOADED\n");
     int attempted=0;
     s=exit_boot(bs,image,b,&attempted);

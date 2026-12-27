@@ -62,5 +62,5 @@ int cpu64_address_canonical48(uint64_t address);
 int cpu64_initialize(const struct boot64 *boot);
 int cpu64_self_test(void);
 __attribute__((noreturn)) void cpu64_run_fatal_test(unsigned variant);
-void cpu64_dispatch(struct cpu64_frame *frame);
+struct cpu64_frame *cpu64_dispatch(struct cpu64_frame *frame);
 #endif

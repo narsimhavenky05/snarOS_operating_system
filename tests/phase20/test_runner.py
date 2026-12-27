@@ -12,7 +12,8 @@ def make_log(conventional=20000,cap=64*1024**3,managed=19000,free=19000,allocate
             "SNAROS P21 ROOT ":0x1000000,"SNAROS P21 TABLE PAGES ":16,
             "SNAROS P22 HEAP BYTES ":131072,"SNAROS P22 HEAP FRAMES ":32,
             "SNAROS P23 APIC MODE ":1,"SNAROS P23 APIC ID ":0,
-            "SNAROS P23 APIC VERSION ":0x50014,"SNAROS P23 SELF IPI COUNT ":2}
+            "SNAROS P23 APIC VERSION ":0x50014,"SNAROS P23 SELF IPI COUNT ":2,
+            "SNAROS P25 TICKS ":12,"SNAROS P27 SWITCHES ":5,"SNAROS P28 BLOCKS ":2}
     lines=[]
     for marker in markers:
         lines.append(marker+(f"0x{values[marker]:016x}" if marker in values else ""))

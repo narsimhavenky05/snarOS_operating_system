@@ -93,7 +93,7 @@ static void boot_test(void)
     struct boot64 *b=aligned_alloc(4096,4096);
     unsigned char *map=aligned_alloc(4096,SNAROS_MAP_PAGES*4096);
     assert(b&&map);memset(b,0,4096);memset(map,0,SNAROS_MAP_PAGES*4096);
-    b->magic=SNAROS_BOOT64_MAGIC;b->version=1;b->size=sizeof(*b);b->flags=BOOT64_EXITED;
+    b->magic=SNAROS_BOOT64_MAGIC;b->version=SNAROS_BOOT64_VERSION;b->size=sizeof(*b);b->flags=BOOT64_EXITED;
     b->kernel_base=0x100000;b->kernel_size=8192;b->stack_base=0x200000;b->stack_size=65536;
     b->map_base=(uintptr_t)map;b->map_capacity=SNAROS_MAP_PAGES*4096;
     b->map_size=5*48;b->descriptor_size=48;b->descriptor_version=1;

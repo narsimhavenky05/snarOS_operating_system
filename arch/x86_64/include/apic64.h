@@ -28,4 +28,12 @@ int apic64_acknowledge(const struct apic64_bus *,unsigned);
 int apic64_initialize(void);
 int apic64_self_test(void);
 int apic64_handle_irq(const struct cpu64_frame *);
+uint32_t apic64_id(void);
+uint64_t apic64_physical(void);
+void apic64_calibration_start(void);
+uint32_t apic64_timer_current(void);
+void apic64_timer_stop(void);
+void apic64_timer_periodic(uint32_t count);
+void apic64_allow_irqs(void);
+int apic64_external_eoi(unsigned vector);
 #endif

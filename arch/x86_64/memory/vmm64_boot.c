@@ -277,15 +277,50 @@ int vmm64_heap_check(size_t committed)
     }
     return !mapped(HEAP64_BASE+committed);
 }
-int vmm64_map_lapic(uint64_t physical)
+int vmm64_map_mmio(uint64_t va,uint64_t physical)
 {
     struct pmm64 *p=pmm64_boot_state();
-    if(!active||!p||(flags64()&512)||!physical||(physical&4095)||
-       pmm64_is_managed(p,physical)||mapped(physical)||mapped(VMM64_LAPIC_VA))return 0;
+    if((va!=VMM64_LAPIC_VA&&va!=VMM64_HPET_VA&&!(va>=VMM64_IOAPIC_VA&&va<VMM64_IOAPIC_VA+8*4096&&!(va&4095)))||
+       !active||!p||(flags64()&512)||!physical||(physical&4095)||
+       pmm64_is_managed(p,physical)||mapped(physical)||mapped(va))return 0;
     uint64_t pat=rdmsr(0x277),uc=0;
     unsigned i;
     for(i=0;i<4;i++)if(((pat>>(8*i))&255)==0){uc=(uint64_t)i<<3;break;}
     if(i==4)return 0;
     uint64_t perms=VMM64_RW|VMM64_NX|uc;
-    return map_live(VMM64_LAPIC_VA,physical,perms)&&check_mapping(VMM64_LAPIC_VA,physical,perms);
+    return map_live(va,physical,perms)&&check_mapping(va,physical,perms);
+}
+
+int vmm64_map_lapic(uint64_t physical){return vmm64_map_mmio(VMM64_LAPIC_VA,physical);}
+static uint64_t task_frames[8][4];
+int vmm64_task_stack(unsigned slot,uint64_t *low,uint64_t *high)
+{
+    struct pmm64 *p=pmm64_boot_state();uint64_t frames[4],base=VMM64_TASK_VA+slot*VMM64_TASK_SLOT;
+    if(!active||!p||slot>=8||!low||!high||(flags64()&512)||mapped(base))return 0;
+    for(unsigned j=1;j<=4;j++)if(mapped(base+j*4096))return 0;
+    unsigned i=0;for(;i<4;i++){
+        if(!pmm64_alloc(p,1,1,0,&frames[i]))break;
+        if(!map_live(base+(i+1)*4096,frames[i],VMM64_RW|VMM64_NX)){
+            if(!pmm64_free(p,frames[i],1))backing_failure();
+            break;
+        }
+        volatile uint64_t *dst=(void *)(uintptr_t)(base+(i+1)*4096);
+        for(unsigned j=0;j<512;j++)dst[j]=0;
+    }
+    if(i!=4){while(i){i--;if(!unmap_live(base+(i+1)*4096,frames[i])||!pmm64_free(p,frames[i],1))backing_failure();}return 0;}
+    for(unsigned j=0;j<4;j++)task_frames[slot][j]=frames[j];
+    *low=base+4096;*high=base+VMM64_TASK_SLOT;return !mapped(base);
+}
+
+int vmm64_task_release(unsigned slot)
+{
+    struct pmm64 *p=pmm64_boot_state();
+    if(!p||slot>=8||!task_frames[slot][0]||(flags64()&512))return 0;
+    uint64_t base=VMM64_TASK_VA+slot*VMM64_TASK_SLOT;
+    for(unsigned j=0;j<4;j++){
+        uint64_t pa=task_frames[slot][j];
+        if(!unmap_live(base+(j+1)*4096,pa)||!pmm64_free(p,pa,1))backing_failure();
+        task_frames[slot][j]=0;
+    }
+    return !mapped(base)&&!mapped(base+4096);
 }
