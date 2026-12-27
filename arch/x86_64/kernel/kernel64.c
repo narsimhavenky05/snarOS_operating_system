@@ -2,10 +2,11 @@
 #include "serial64.h"
 #include "cpu64.h"
 #include "pmm64.h"
+#include "vmm64.h"
 #ifndef SNAROS_CPU_TEST
 #define SNAROS_CPU_TEST 0
 #endif
-#if SNAROS_CPU_TEST < 0 || SNAROS_CPU_TEST > 3
+#if SNAROS_CPU_TEST < 0 || SNAROS_CPU_TEST > 4
 #error Invalid CPU test variant
 #endif
 static volatile uint64_t bss_probe;
@@ -55,17 +56,23 @@ void kernel64_main(const struct boot64 *b)
     serial64_write("SNAROS P18 MEMORY MAP OK\nSNAROS P18 CONVENTIONAL PAGES 0x");serial64_hex(pages);serial64_write("\n");
     if(!cpu64_initialize(b))fail("P19 CPU TABLES");
     if(!cpu64_self_test())fail("P19 CPU SELF TEST");
-#if SNAROS_CPU_TEST != 0
+#if SNAROS_CPU_TEST >= 1 && SNAROS_CPU_TEST <= 3
     cpu64_run_fatal_test(SNAROS_CPU_TEST);
 #endif
     if(!pmm64_boot_init(b))fail("P20 PMM INIT");
     serial64_write("SNAROS P20 PMM MAP OK\n");
     if(!pmm64_boot_self_test())fail("P20 PMM SELF TEST");
+    if(!vmm64_boot_init(b))fail("P21 VMM INIT");
+    if(!vmm64_boot_self_test())fail("P21 VMM SELF TEST");
+#if SNAROS_CPU_TEST == 4
+    vmm64_run_fatal_test();
+#endif
     if(b->flags&BOOT64_FRAMEBUFFER){
         draw(b);serial64_write("SNAROS P18 GOP OK\n");
     }else serial64_write("SNAROS P18 GOP UNAVAILABLE\n");
     serial64_write("PHASE 19 CPU FOUNDATION PASS\n");
     serial64_write("PHASE 20 PHYSICAL MEMORY PASS\n");
+    serial64_write("PHASE 21 VIRTUAL MEMORY PASS\n");
     serial64_write("PHASE 18 X86_64 UEFI BOOT PASS\n");
     halt64();
 }

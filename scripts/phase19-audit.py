@@ -12,9 +12,9 @@ def audit(path):
     phoff=struct.unpack_from("<Q",data,32)[0]
     ents,count=struct.unpack_from("<HH",data,54)
     segments=[struct.unpack_from("<IIQQQQQQ",data,phoff+i*ents) for i in range(count)]
-    def get(addr,size):
+    def get(addr,size,executable=True):
         for kind,flags,off,va,_,fs,_,_ in segments:
-            if kind==1 and flags&1 and va<=addr and addr+size<=va+fs:
+            if kind==1 and (flags&1 if executable else flags in (4,5)) and va<=addr and addr+size<=va+fs:
                 return data[off+addr-va:off+addr-va+size]
         raise SystemExit(f"PHASE 19 ISR AUDIT FAIL: not file-backed RX: {addr:#x}")
     symbols=subprocess.check_output(["nm","-S","--defined-only",str(path)],text=True)
@@ -22,7 +22,7 @@ def audit(path):
     match=[r for r in rows if len(r)==4 and r[-1]=="cpu64_isr_offsets"]
     require(len(match)==1 and int(match[0][1],16)==1024,"256 signed offsets")
     base=int(match[0][0],16)
-    offsets=struct.unpack("<256i",get(base,1024))
+    offsets=struct.unpack("<256i",get(base,1024,False))
     require(len(set(offsets))==256,"all vector stubs distinct")
     with_error={8,10,11,12,13,14,17,21,29,30}
     def push(addr):

@@ -27,11 +27,16 @@ PREAMBLE=("SNAROS P18 UEFI ENTRY","SNAROS P18 ELF64 LOADED","SNAROS P18 EXIT_BOO
           "SNAROS P18 KERNEL64 ENTRY","SNAROS P18 LONG MODE OK","SNAROS P18 STACK AND SECTIONS OK",
           "SNAROS P18 MEMORY MAP OK","SNAROS P19 CPU FEATURES OK","SNAROS P19 GDT TSS OK",
           "SNAROS P19 IDT OK","SNAROS P19 BREAKPOINT OK","SNAROS P19 IST OK")
-SUCCESS_MARKERS=("PHASE 19 CPU FOUNDATION PASS","PHASE 20 PHYSICAL MEMORY PASS","PHASE 18 X86_64 UEFI BOOT PASS")
+SUCCESS_MARKERS=("PHASE 19 CPU FOUNDATION PASS","PHASE 20 PHYSICAL MEMORY PASS","PHASE 21 VIRTUAL MEMORY PASS","PHASE 18 X86_64 UEFI BOOT PASS")
 MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P20 PMM MANAGED FRAMES ","SNAROS P20 PMM FREE FRAMES ",
     "SNAROS P20 PMM ALLOCATED FRAMES ","SNAROS P20 PMM STRESS OK",
-    "SNAROS P18 GOP OK")+SUCCESS_MARKERS
+    "SNAROS P21 NX PAT FEATURES OK","SNAROS P21 KERNEL PERMISSIONS OK",
+    "SNAROS P21 BOOT RANGES OK","SNAROS P21 DIRECT MAP OK",
+    "SNAROS P21 ROOT ", "SNAROS P21 TABLE PAGES ", "SNAROS P21 TABLES READY",
+    "SNAROS P21 CR3 NX WP OK", "SNAROS P21 ALIAS TLB OK", "SNAROS P21 NOT PRESENT FAULT OK",
+    "SNAROS P21 WRITE PROTECT FAULT OK", "SNAROS P21 NX FAULT OK",
+    "SNAROS P21 FRAME AND TABLE RECLAIM OK", "SNAROS P18 GOP OK")+SUCCESS_MARKERS
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
 
 def ordered(content,markers):
@@ -41,10 +46,17 @@ def ordered(content,markers):
         if pos<0:raise RuntimeError("Missing/out-of-order marker "+marker)
 
 def check_fault(content,variant):
-    vector,error=FAULTS[variant]
-    ordered(content,PREAMBLE+(f"SNAROS P19 FATAL TEST=0x{variant:016x}","SNAROS P19 PANIC",
+    if variant==4:
+        vector,error=14,0
+        prefix=MARKERS[:MARKERS.index("SNAROS P18 GOP OK")]+("SNAROS P21 FATAL PAGE FAULT",)
+    else:
+        vector,error=FAULTS[variant]
+        prefix=PREAMBLE+(f"SNAROS P19 FATAL TEST=0x{variant:016x}",)
+    ordered(content,prefix+("SNAROS P19 PANIC",
         f"VECTOR=0x{vector:016x}",f"ERROR=0x{error:016x}","RIP=0x","RSP=0x","CS=0x","SS=0x",
         "RFLAGS=0x","FRAME=0x","RAX=0x","R15=0x","SNAROS P19 HALTED"))
+    if variant==4:
+        ordered(content,("SNAROS P19 PANIC","CR2=0xffff900000100000","SNAROS P19 HALTED"))
     if any(marker in content for marker in SUCCESS_MARKERS):
         raise RuntimeError("Fatal test incorrectly reached success")
     for name in ("RIP","RSP","FRAME"):
@@ -69,6 +81,10 @@ def check_normal(content):
             256<=managed<=min(conventional,cap//4096) and
             free==managed and allocated==0):
         raise RuntimeError("Invalid or leaked PMM statistics")
+    root=hexfield("SNAROS P21 ROOT ")
+    tables=hexfield("SNAROS P21 TABLE PAGES ")
+    if not (root and root%4096==0 and 4<=tables<=512):
+        raise RuntimeError("Invalid page-table root or pool usage")
     return conventional,managed
 def check_growth(low,high):
     if high[0]<=low[0] or high[1]<=low[1]:
@@ -142,7 +158,7 @@ def main():
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--test",action="store_true");mode.add_argument("--run",action="store_true")
     p.add_argument("build",type=Path);p.add_argument("--ram",default="256M")
-    p.add_argument("--fault",type=int,choices=(1,2,3),default=0)
+    p.add_argument("--fault",type=int,choices=(1,2,3,4),default=0)
     a=p.parse_args()
     if a.fault and not a.test:p.error("--fault requires --test")
     if a.fault:
@@ -153,5 +169,6 @@ def main():
         print("PHASE 18 UEFI REGRESSION PASS")
         print("PHASE 19 NORMAL CPU BOOT PASS")
         print("PHASE 20 PMM QEMU BOOT PASS")
+        print("PHASE 21 VMM QEMU BOOT PASS")
     else:raise SystemExit(boot(a.build,a.ram,False))
 if __name__=="__main__":main()

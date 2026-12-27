@@ -8,7 +8,8 @@ def make_log(conventional=20000,cap=64*1024**3,managed=19000,free=19000,allocate
     values={"SNAROS P20 PMM LIMIT BYTES ":cap,
             "SNAROS P20 PMM MANAGED FRAMES ":managed,
             "SNAROS P20 PMM FREE FRAMES ":free,
-            "SNAROS P20 PMM ALLOCATED FRAMES ":allocated}
+            "SNAROS P20 PMM ALLOCATED FRAMES ":allocated,
+            "SNAROS P21 ROOT ":0x1000000,"SNAROS P21 TABLE PAGES ":16}
     lines=[]
     for marker in markers:
         lines.append(marker+(f"0x{values[marker]:016x}" if marker in values else ""))
