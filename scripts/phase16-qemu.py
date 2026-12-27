@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -64,7 +65,55 @@ def send_key(path):
                     raise RuntimeError("QMP did not return")
 
 
-def run_local(image, log, case, ram, timeout):
+def timeout_snapshot(path, log, elf):
+    print("\n=== CI TIMEOUT SNAPSHOT ===", file=sys.stderr)
+    print(log.read_text(errors="replace") if log.exists() else "(no serial log)", file=sys.stderr)
+    commands = ["info registers", "info pic", "info irq"]
+    try:
+        wanted = {"tick_count", "preempt_depth", "task_current_slot",
+                  "task_runtime_enabled", "task_probe_entered",
+                  "task_probe_release", "task_preemptions",
+                  "task_deferred_ticks", "task_idle_ticks"}
+        symbols = subprocess.check_output(
+            ["nm", "-n", str(elf)], text=True, timeout=3
+        )
+        for line in symbols.splitlines():
+            fields = line.split()
+            if len(fields) == 3 and fields[2] in wanted:
+                commands.append("xp /1wx 0x" + fields[0])
+                print(fields[2] + " = address 0x" + fields[0], file=sys.stderr)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(path)
+            with sock.makefile("rwb", buffering=0) as io:
+                need("QMP" in json.loads(io.readline()), "QMP greeting missing")
+                def request(command, arguments=None):
+                    msg = {"execute": command}
+                    if arguments is not None:
+                        msg["arguments"] = arguments
+                    io.write((json.dumps(msg) + "\n").encode())
+                    for _ in range(32):
+                        reply = json.loads(io.readline())
+                        if "error" in reply:
+                            raise RuntimeError(str(reply["error"]))
+                        if "return" in reply:
+                            return reply["return"]
+                    raise RuntimeError("No QMP response")
+                request("qmp_capabilities")
+                request("stop")
+                for cmd in commands:
+                    print(cmd + ": " + str(request(
+                        "human-monitor-command", {"command-line": cmd}
+                    )), file=sys.stderr)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print("Snapshot error:", exc, file=sys.stderr)
+    print("=== END CI TIMEOUT SNAPSHOT ===", file=sys.stderr)
+
+
+def run_local(image, log, case, ram, timeout, elf):
     qemu = os.environ.get("QEMU", "qemu-system-i386")
     log.parent.mkdir(parents=True, exist_ok=True)
     log.unlink(missing_ok=True)
@@ -114,6 +163,7 @@ def run_local(image, log, case, ram, timeout):
                                             "host_seconds_to_ready": round(ready_time, 3),
                                             "before_key": before, "after_key": last}
                     time.sleep(0.1)
+                timeout_snapshot(qmp, log, elf)
                 raise RuntimeError(f"timeout waiting for boot, fault, or progress (see {log})")
             finally:
                 if proc.poll() is None:
@@ -140,7 +190,7 @@ def run(image, log, case, ram, timeout):
 
         try:
             return run_local(
-                local_image, local_log, case, ram, timeout
+                local_image, local_log, case, ram, timeout, image.with_name("kernel.elf")
             )
         finally:
             for src in (local_log, local_log.with_suffix(".qemu.log")):
