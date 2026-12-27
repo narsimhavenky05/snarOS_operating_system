@@ -20,7 +20,7 @@ FLAGS64 := -m64 -march=x86-64 -std=gnu11 -ffreestanding -fpie -fvisibility=hidde
     -fno-ident -fno-builtin -fno-tree-loop-distribute-patterns -mno-red-zone \
     -mgeneral-regs-only -Wall -Wextra -Werror -Os $(INCLUDES) -MMD -MP -DSNAROS_CPU_TEST=$(CPU_TEST)
 ASFLAGS64 := -m64 -fno-ident -fpie -mno-red-zone $(INCLUDES) -MMD -MP
-K64_C := $(A64)/kernel/kernel64.c $(A64)/kernel/boot64_validate.c $(A64)/cpu/cpu64.c $(A64)/cpu/descriptors.c
+K64_C := $(A64)/kernel/kernel64.c $(A64)/kernel/boot64_validate.c $(A64)/cpu/cpu64.c $(A64)/cpu/descriptors.c $(A64)/memory/pmm64.c $(A64)/memory/pmm64_boot.c
 K64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(K64_C)) $(BUILD)/kernel/entry.o $(BUILD)/cpu/isr.o $(BUILD)/cpu/tables.o $(BUILD)/cpu/probes.o
 U64_C := $(A64)/uefi/loader.c $(A64)/uefi/elf64_load.c $(A64)/uefi/exit_boot.c
 U64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(U64_C)) $(BUILD)/uefi/handoff.o $(BUILD)/uefi/embed.o $(BUILD)/kernel/boot64_validate.o
@@ -55,9 +55,11 @@ $(IMAGE): $(EFI) scripts/phase18-image.sh
 audit: binaries
 	python3 scripts/phase18-audit.py $(BUILD)
 	python3 scripts/phase19-audit.py $(BUILD)
+	python3 scripts/phase20-audit.py $(BUILD)
 host-test: binaries
 	bash scripts/phase18-host-test.sh $(BUILD)
 	bash scripts/phase19-host-test.sh $(BUILD)
+	bash scripts/phase20-host-test.sh $(BUILD)
 regression: all audit host-test
 	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)
@@ -66,6 +68,7 @@ regression: all audit host-test
 	    QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)/phase19-fault-$$variant --fault $$variant; \
 	done
 	@echo "PHASE 19 CPU REGRESSION PASS"
+	@echo "PHASE 20 PMM REGRESSION PASS"
 run: all
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --run $(BUILD) --ram $(RAM)
 info: all

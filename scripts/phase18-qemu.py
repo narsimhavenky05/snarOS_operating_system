@@ -27,7 +27,11 @@ PREAMBLE=("SNAROS P18 UEFI ENTRY","SNAROS P18 ELF64 LOADED","SNAROS P18 EXIT_BOO
           "SNAROS P18 KERNEL64 ENTRY","SNAROS P18 LONG MODE OK","SNAROS P18 STACK AND SECTIONS OK",
           "SNAROS P18 MEMORY MAP OK","SNAROS P19 CPU FEATURES OK","SNAROS P19 GDT TSS OK",
           "SNAROS P19 IDT OK","SNAROS P19 BREAKPOINT OK","SNAROS P19 IST OK")
-MARKERS=PREAMBLE+("SNAROS P18 GOP OK","PHASE 19 CPU FOUNDATION PASS","PHASE 18 X86_64 UEFI BOOT PASS")
+SUCCESS_MARKERS=("PHASE 19 CPU FOUNDATION PASS","PHASE 20 PHYSICAL MEMORY PASS","PHASE 18 X86_64 UEFI BOOT PASS")
+MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
+    "SNAROS P20 PMM MANAGED FRAMES ","SNAROS P20 PMM FREE FRAMES ",
+    "SNAROS P20 PMM ALLOCATED FRAMES ","SNAROS P20 PMM STRESS OK",
+    "SNAROS P18 GOP OK")+SUCCESS_MARKERS
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
 
 def ordered(content,markers):
@@ -41,12 +45,34 @@ def check_fault(content,variant):
     ordered(content,PREAMBLE+(f"SNAROS P19 FATAL TEST=0x{variant:016x}","SNAROS P19 PANIC",
         f"VECTOR=0x{vector:016x}",f"ERROR=0x{error:016x}","RIP=0x","RSP=0x","CS=0x","SS=0x",
         "RFLAGS=0x","FRAME=0x","RAX=0x","R15=0x","SNAROS P19 HALTED"))
-    if any(marker in content for marker in MARKERS[-2:]):
+    if any(marker in content for marker in SUCCESS_MARKERS):
         raise RuntimeError("Fatal test incorrectly reached success")
     for name in ("RIP","RSP","FRAME"):
         match=re.search(rf"(?m)^{name}=0x([0-9a-f]{{16}})$",content)
         if not match or not int(match[1],16):raise RuntimeError("Invalid panic "+name)
     print(f"PASS: fatal variant {variant}; vector {vector}, error {error:#x}, diagnostic halt")
+
+def check_normal(content):
+    ordered(content,MARKERS)
+    if "SNAROS P19 PANIC" in content or "SNAROS P18 FAIL" in content or "SNAROS P19 FAIL" in content:
+        raise RuntimeError("Unexpected panic or failure in success log")
+    def hexfield(name):
+        values=re.findall(r"(?m)^"+re.escape(name)+r"0x([0-9a-f]{16})$",content)
+        if len(values)!=1:raise RuntimeError("Missing or duplicate statistic: "+name)
+        return int(values[0],16)
+    conventional=hexfield("SNAROS P18 CONVENTIONAL PAGES ")
+    cap=hexfield("SNAROS P20 PMM LIMIT BYTES ")
+    managed=hexfield("SNAROS P20 PMM MANAGED FRAMES ")
+    free=hexfield("SNAROS P20 PMM FREE FRAMES ")
+    allocated=hexfield("SNAROS P20 PMM ALLOCATED FRAMES ")
+    if not (0<cap<=64*1024**3 and cap%4096==0 and
+            256<=managed<=min(conventional,cap//4096) and
+            free==managed and allocated==0):
+        raise RuntimeError("Invalid or leaked PMM statistics")
+    return conventional,managed
+def check_growth(low,high):
+    if high[0]<=low[0] or high[1]<=low[1]:
+        raise RuntimeError("Memory-map/PMM growth check failed")
 
 def boot(build,ram,test,fault=0):
     code,template=firmware()
@@ -94,11 +120,9 @@ def boot(build,ram,test,fault=0):
                         return 0
                     if MARKERS[-1] in content:
                         if fault:raise RuntimeError("Expected fatal exception, got normal boot")
-                        ordered(content,MARKERS)
-                        match=re.search(r"SNAROS P18 CONVENTIONAL PAGES 0x([0-9a-f]{16})",content)
-                        if not match or int(match[1],16)==0:raise RuntimeError("No conventional memory")
-                        print(f"PASS: OVMF boot {ram}; conventional pages 0x{match[1]}")
-                        return int(match[1],16)
+                        conventional,managed=check_normal(content)
+                        print(f"PASS: OVMF boot {ram}; conventional frames {conventional}, managed/free frames {managed}")
+                        return conventional,managed
                     if proc.poll() is not None:raise RuntimeError(f"QEMU exited with {proc.returncode}")
                     time.sleep(.2)
                 raise RuntimeError("QEMU timeout waiting for final marker")
@@ -125,8 +149,9 @@ def main():
         boot(a.build,"128M",True,a.fault)
     elif a.test:
         low=boot(a.build,"128M",True);high=boot(a.build,"512M",True)
-        if high<=low:raise SystemExit("Memory-map growth check failed")
+        check_growth(low,high)
         print("PHASE 18 UEFI REGRESSION PASS")
         print("PHASE 19 NORMAL CPU BOOT PASS")
+        print("PHASE 20 PMM QEMU BOOT PASS")
     else:raise SystemExit(boot(a.build,a.ram,False))
 if __name__=="__main__":main()

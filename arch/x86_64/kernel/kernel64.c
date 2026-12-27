@@ -1,6 +1,7 @@
 #include "boot64_validate.h"
 #include "serial64.h"
 #include "cpu64.h"
+#include "pmm64.h"
 #ifndef SNAROS_CPU_TEST
 #define SNAROS_CPU_TEST 0
 #endif
@@ -57,10 +58,14 @@ void kernel64_main(const struct boot64 *b)
 #if SNAROS_CPU_TEST != 0
     cpu64_run_fatal_test(SNAROS_CPU_TEST);
 #endif
+    if(!pmm64_boot_init(b))fail("P20 PMM INIT");
+    serial64_write("SNAROS P20 PMM MAP OK\n");
+    if(!pmm64_boot_self_test())fail("P20 PMM SELF TEST");
     if(b->flags&BOOT64_FRAMEBUFFER){
         draw(b);serial64_write("SNAROS P18 GOP OK\n");
     }else serial64_write("SNAROS P18 GOP UNAVAILABLE\n");
     serial64_write("PHASE 19 CPU FOUNDATION PASS\n");
+    serial64_write("PHASE 20 PHYSICAL MEMORY PASS\n");
     serial64_write("PHASE 18 X86_64 UEFI BOOT PASS\n");
     halt64();
 }
