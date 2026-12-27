@@ -4,6 +4,7 @@
 #include "timer.h"
 #include "vmm.h"
 #include "task.h"
+#include "serial.h"
 #include <stddef.h>
 
 #define IDT_COUNT 256u
@@ -73,6 +74,7 @@ static unsigned char panic_color;
 
 static void panic_text(const char *text)
 {
+    serial_write(text);
     while (*text && panic_pos < 80u * 25u) {
         unsigned char c = (unsigned char)*text++;
         if (c == '\n') panic_pos += 80u - panic_pos % 80u;
@@ -107,6 +109,7 @@ static void panic_header(void)
     __asm__ volatile ("cli" ::: "memory");
     if (panic_active) halt_forever();
     panic_active = 1;
+    serial_write("SNAROS P16 PANIC\n");
     panic_color = 0x4F;
     panic_pos = 0;
     for (unsigned int i = 0; i < 80u * 25u; ++i)
@@ -120,6 +123,7 @@ __attribute__((noreturn)) void interrupts_panic(const char *why)
     panic_header();
     panic_text(why);
     panic_text("\n\nCPU halted. Restart QEMU to recover.\n");
+    serial_write("SNAROS P16 HALTED\n");
     halt_forever();
 }
 
@@ -157,6 +161,7 @@ static __attribute__((noreturn)) void panic_exception(const interrupt_frame *f)
     }
 
     panic_text("\nFatal exception. CPU halted; restart QEMU to recover.\n");
+    serial_write("SNAROS P16 HALTED\n");
     halt_forever();
 }
 

@@ -6,6 +6,7 @@ OBJCOPY = i686-elf-objcopy
 
 EXCEPTION_TEST ?= 0
 RAM ?= 128M
+STRICT ?= 0
 
 CFLAGS = -m32 \
          -std=gnu11 \
@@ -23,6 +24,10 @@ CFLAGS = -m32 \
          -MP \
          -DSNAROS_EXCEPTION_TEST=$(EXCEPTION_TEST)
 
+ifeq ($(STRICT),1)
+CFLAGS += -Werror
+endif
+
 LDFLAGS = -m elf_i386 -T linker.ld -z noexecstack
 
 BUILD = build
@@ -38,7 +43,7 @@ GAS_OBJECTS = $(patsubst kernel/%.s,$(BUILD)/%.o,$(GAS_SOURCES))
 KERNEL_OBJECTS = $(BUILD)/entry.o $(ASM_OBJECTS) $(GAS_OBJECTS) $(C_OBJECTS)
 DEPENDENCIES = $(C_OBJECTS:.o=.d)
 
-.PHONY: all run clean rebuild info test-ud test-de test-gp test-pf test-wp test-guard
+.PHONY: all run clean rebuild info audit host-test regression test-ud test-de test-gp test-pf test-wp test-guard
 
 all: $(BUILD)/snarOS.img
 
@@ -96,7 +101,7 @@ $(BUILD)/snarOS.img: $(BUILD)/boot.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin
 	echo "snarOS image built successfully."
 
 run: $(BUILD)/snarOS.img
-	qemu-system-i386 -m $(RAM) -no-reboot -drive format=raw,file=$(BUILD)/snarOS.img,if=ide
+	qemu-system-i386 -m $(RAM) -no-reboot -serial file:$(BUILD)/serial.log -drive format=raw,file=$(BUILD)/snarOS.img,if=ide
 
 info: $(BUILD)/snarOS.img
 	@echo "===== snarOS Build Information ====="
@@ -132,3 +137,13 @@ rebuild:
 	$(MAKE) all
 
 -include $(DEPENDENCIES)
+
+# Verification is separate from the interactive run target.
+audit: $(BUILD)/snarOS.img
+	python3 scripts/phase16-audit.py "$(BUILD)"
+
+host-test:
+	bash scripts/phase16-host-tests.sh
+
+regression:
+	bash scripts/phase16-regression.sh
