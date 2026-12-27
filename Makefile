@@ -1,6 +1,9 @@
 ARCH ?= i686
+ifeq ($(ARCH),x86_64)
+include arch/x86_64/target.mk
+else
 ifneq ($(ARCH),i686)
-$(error Unsupported ARCH=$(ARCH); Phase 17 supports only the verified i686 reference)
+$(error Unsupported ARCH=$(ARCH); choose i686 or x86_64)
 endif
 ARCH_DIR := arch/$(ARCH)
 include $(ARCH_DIR)/target.mk
@@ -146,3 +149,5 @@ regression:
 
 arch-check:
 	python3 scripts/phase17-arch-check.py
+
+endif # x86_64 target selection

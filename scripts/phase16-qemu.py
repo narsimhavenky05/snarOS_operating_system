@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import shutil
 import subprocess
 import tempfile
 import time
@@ -63,7 +64,7 @@ def send_key(path):
                     raise RuntimeError("QMP did not return")
 
 
-def run(image, log, case, ram, timeout):
+def run_local(image, log, case, ram, timeout):
     qemu = os.environ.get("QEMU", "qemu-system-i386")
     log.parent.mkdir(parents=True, exist_ok=True)
     log.unlink(missing_ok=True)
@@ -123,6 +124,28 @@ def run(image, log, case, ram, timeout):
                         proc.kill()
                         proc.wait()
 
+
+
+def run(image, log, case, ram, timeout):
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.unlink(missing_ok=True)
+    log.with_suffix(".qemu.log").unlink(missing_ok=True)
+
+    with tempfile.TemporaryDirectory(
+        prefix="snaros16-io-", dir="/tmp"
+    ) as tmp:
+        local_image = Path(tmp) / "snarOS.img"
+        local_log = Path(tmp) / log.name
+        shutil.copyfile(image, local_image)
+
+        try:
+            return run_local(
+                local_image, local_log, case, ram, timeout
+            )
+        finally:
+            for src in (local_log, local_log.with_suffix(".qemu.log")):
+                if src.exists():
+                    shutil.copyfile(src, log.parent / src.name)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
