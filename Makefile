@@ -1,4 +1,4 @@
-ARCH ?= i686
+ARCH ?= x86_64
 ifeq ($(ARCH),x86_64)
 include arch/x86_64/target.mk
 else
