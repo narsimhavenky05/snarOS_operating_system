@@ -5,7 +5,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include "../../kernel/pmm.c"
-#include "../../kernel/vmm.c"
+#include "../../arch/i686/vmm.c"
 
 #include "vmm-mock.h"
 

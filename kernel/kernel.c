@@ -2,7 +2,8 @@
 #include "keyboard.h"
 #include "input.h"
 #include "interrupts.h"
-#include "pic.h"
+#include <arch/irq.h>
+#include <arch/boot.h>
 #include "timer.h"
 #include "pmm.h"
 #include "vmm.h"
@@ -41,9 +42,9 @@ void kernel_main(void)
     terminal_initialize();
     interrupts_initialize();
     serial_write("CHECK IDT OK\n");
-    const boot_memory_map *map = (const boot_memory_map *)BOOT_MAP_ADDRESS;
+    const boot_memory_map *map = arch_boot_memory_map();
     if (!pmm_initialize(map))
-        interrupts_panic("Invalid E820 memory map or no usable frames");
+        interrupts_panic("Invalid boot memory map or no usable frames");
     if (!pmm_self_test())
         interrupts_panic("Physical memory allocator self-test failed");
     serial_write("CHECK PMM OK\n");
@@ -59,16 +60,14 @@ void kernel_main(void)
         interrupts_panic("Kernel task context or lifecycle self-test failed");
     serial_write("CHECK TASK OK\n");
     interrupts_run_configured_test();
-    pic_initialize();
+    arch_irq_controller_initialize();
     keyboard_initialize();
 
     if (!keyboard_enable_irq())
         interrupts_panic("PS/2 controller IRQ1 configuration failed");
 
     timer_initialize();
-    pic_unmask_irq(0);
-    pic_unmask_irq(1);
-    if (pic_get_mask() != 0xFFFCu)
+    if (!arch_irq_start_timer_and_keyboard())
         interrupts_panic("Unexpected PIC interrupt mask");
 
     serial_write("CHECK PIC PIT PS2 OK\n");

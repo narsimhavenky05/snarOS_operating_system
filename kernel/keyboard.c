@@ -369,7 +369,7 @@ void keyboard_irq_handler(void)
 
 int keyboard_wait_event(key_event *event, unsigned int deadline)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (!event || !task_blocking_allowed_locked(flags)) {
         task_irq_restore(flags);
         return 0;

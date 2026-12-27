@@ -14,6 +14,7 @@ git status --short > "$out/source-status.txt"
 python3 scripts/phase16-source-audit.py > "$out/source-audit.json"
 "${CROSS_CC:-i686-elf-gcc}" --version > "$out/compiler.txt"
 "${QEMU:-qemu-system-i386}" --version > "$out/qemu-version.txt"
+python3 scripts/phase17-arch-check.py | tee "$out/architecture-check.log"
 bash scripts/phase16-host-tests.sh | tee "$out/host-tests.log"
 for case in 0 1 2 3 4 5 6; do
     dir="$out/variant-$case"

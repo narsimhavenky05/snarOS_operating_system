@@ -12,8 +12,8 @@ patterns = {
     "literal_addresses": r"\b0x[0-9A-Fa-f]{4,}\b",
     "concurrency_and_ownership": r"\b(?:task_irq_save|task_irq_restore|memory_lock|memory_unlock|task_preempt_disable|task_preempt_enable|task_wait_locked|pmm_alloc_frame|pmm_free_frame|kmalloc|kfree)\b",
 }
-files = sorted(p for folder in ("boot", "kernel") for p in Path(folder).rglob("*")
-               if p.is_file() and p.suffix in (".c", ".h", ".asm", ".s", ".inc"))
+files = sorted(p for folder in ("boot", "kernel", "arch") for p in Path(folder).rglob("*")
+               if p.is_file() and p.suffix in (".c", ".h", ".asm", ".s", ".inc", ".mk"))
 files += [Path("linker.ld"), Path("Makefile")]
 report = {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
           "note": "Regex candidates for manual review, including comments; not proven bugs.",

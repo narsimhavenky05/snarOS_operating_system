@@ -26,9 +26,9 @@ int heap_validate(void);
 int heap_get_stats(heap_stats *out);
 int heap_self_test(void);
 
-void *kmalloc(unsigned int size); /* NULL for zero/overflow/exhaustion/corruption. */
-void *kcalloc(unsigned int count, unsigned int size);
-void *krealloc(void *ptr, unsigned int size);
+void *kmalloc(size_t size); /* NULL for zero/overflow/exhaustion/corruption. */
+void *kcalloc(size_t count, size_t size);
+void *krealloc(void *ptr, size_t size);
 /* 1 on success (including NULL), 0 for invalid/stale/corrupt pointers. */
 int kfree(void *ptr);
 /* Release all committed pages only when there are no live allocations.

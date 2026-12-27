@@ -1,13 +1,7 @@
 #ifndef SNAROS_INTERRUPTS_H
 #define SNAROS_INTERRUPTS_H
 
-/* Same-privilege 32-bit stack frame, matching kernel/isr.asm. */
-typedef struct {
-    unsigned int edi, esi, ebp, esp_saved;
-    unsigned int ebx, edx, ecx, eax;
-    unsigned int vector, error_code;
-    unsigned int eip, cs, eflags;
-} interrupt_frame;
+#include <arch/interrupt.h>
 
 void interrupts_initialize(void);
 void interrupts_enable(void);

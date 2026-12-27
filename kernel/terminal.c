@@ -1,7 +1,7 @@
 #include "terminal.h"
-#include "io.h"
+#include <arch/console.h>
 
-#define VGA_MEMORY ((volatile unsigned short *)0xB8000)
+#define VGA_MEMORY (arch_console_cells())
 
 static int row, column;
 static unsigned char color;
@@ -9,10 +9,7 @@ static unsigned char color;
 static void update_cursor(void)
 {
     unsigned short pos = (unsigned short)(row * VGA_WIDTH + column);
-    io_out8(0x3D4, 0x0F);
-    io_out8(0x3D5, (unsigned char)pos);
-    io_out8(0x3D4, 0x0E);
-    io_out8(0x3D5, (unsigned char)(pos >> 8));
+    arch_console_cursor(pos);
 }
 
 void terminal_set_color(unsigned char foreground, unsigned char background)
@@ -50,10 +47,7 @@ void terminal_initialize(void)
     terminal_set_color(15, 0);
 
     /* Visible block cursor in BIOS VGA text mode. */
-    io_out8(0x3D4, 0x0A);
-    io_out8(0x3D5, (io_in8(0x3D5) & 0xC0) | 0x0D);
-    io_out8(0x3D4, 0x0B);
-    io_out8(0x3D5, (io_in8(0x3D5) & 0xE0) | 0x0F);
+    arch_console_enable_cursor();
 
     terminal_clear();
 }

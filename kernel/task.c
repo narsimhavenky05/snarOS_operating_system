@@ -4,22 +4,15 @@
 #include "interrupts.h"
 #include "timer.h"
 #include "sync.h"
+#include <arch/context.h>
+#include <arch/memory.h>
 
 #define TASK_CANARY 0x5354414Bu
 #define TASK_LOW_PAD 16u
-#define TASK_ROOT_LOW 0x80000u
-#define TASK_ROOT_TOP 0x90000u
+#define TASK_ROOT_LOW ARCH_ROOT_STACK_LOW
+#define TASK_ROOT_TOP ARCH_ROOT_STACK_TOP
 
-typedef __UINTPTR_TYPE__ task_word;
-#ifdef SNAROS_SCHED_TEST
-extern unsigned int task_test_irq_save(void);
-extern void task_test_irq_restore(unsigned int);
-extern task_word task_test_read_sp(void);
-extern void task_test_trap(void);
-#else
-_Static_assert(sizeof(task_word) == 4, "i386 task context must be 32-bit");
-#endif
-#define TASK_FRAME_BYTES (sizeof(interrupt_frame) + 4u)
+typedef arch_ptr_t task_word;
 #define NO_SLOT TASK_MAX_TASKS
 
 typedef struct {
@@ -52,47 +45,16 @@ static sync_mutex task_demo_mutex;
 /* Assembly probe accesses these two volatile words by symbol. */
 volatile unsigned int task_probe_entered, task_probe_release;
 static volatile unsigned int task_probe_result;
-extern int task_irq_register_probe(void);
-extern int task_register_probe(void);
-
-unsigned int task_irq_save(void)
-{
-#ifdef SNAROS_SCHED_TEST
-    return task_test_irq_save();
-#else
-    unsigned int flags;
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory", "cc");
-    return flags & TASK_IF;
-#endif
-}
-
-void task_irq_restore(unsigned int flags)
-{
-#ifdef SNAROS_SCHED_TEST
-    task_test_irq_restore(flags & TASK_IF);
-#else
-    if (flags & TASK_IF) __asm__ volatile ("sti" ::: "memory");
-    else __asm__ volatile ("cli" ::: "memory");
-#endif
-}
-
-static task_word task_read_sp(void)
-{
-    task_word sp;
-#ifdef SNAROS_SCHED_TEST
-    sp = task_test_read_sp();
-#else
-    __asm__ volatile ("mov %%esp, %0" : "=r"(sp));
-#endif
-    return sp;
-}
+arch_irq_state_t task_irq_save(void) { return arch_irq_save(); }
+void task_irq_restore(arch_irq_state_t flags) { arch_irq_restore(flags); }
+static task_word task_read_sp(void) { return arch_cpu_stack_pointer(); }
 
 /* No switch can occur while a foreground exclusion is nested.
    IRQ0 still accounts time and wakes sleepers. IRQ handlers do not
    acquire foreground locks or touch allocation metadata. */
 void task_preempt_disable(void)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (preempt_depth == 0xFFFFFFFFu)
         interrupts_panic("Preemption depth overflow");
     ++preempt_depth;
@@ -101,22 +63,15 @@ void task_preempt_disable(void)
 
 void task_preempt_enable(void)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (!preempt_depth) interrupts_panic("Preemption depth underflow");
     --preempt_depth;
     task_irq_restore(flags);
 }
 
-static void task_trap(void)
-{
-#ifdef SNAROS_SCHED_TEST
-    task_test_trap();
-#else
-    __asm__ volatile ("int $0x30" ::: "memory", "cc");
-#endif
-}
+static void task_trap(void) { arch_cpu_schedule_trap(); }
 
-static unsigned int task_guard_address(unsigned int slot)
+static virt_addr_t task_guard_address(unsigned int slot)
 {
     return VMM_STACK_BASE + (slot - 1u) * VMM_STACK_SLOT_BYTES;
 }
@@ -128,9 +83,9 @@ static unsigned int task_find_slot(unsigned int id)
     return TASK_MAX_TASKS;
 }
 
-int task_blocking_allowed_locked(unsigned int flags)
+int task_blocking_allowed_locked(arch_irq_state_t flags)
 {
-    return task_runtime_enabled && (flags & TASK_IF) && !preempt_depth &&
+    return task_runtime_enabled && arch_irq_state_enabled(flags) && !preempt_depth &&
            task_current_slot != task_idle_slot &&
            task_slots[task_current_slot]->state == TASK_RUNNING;
 }
@@ -204,7 +159,7 @@ int task_wait_wake_one_locked(task_wait_queue *q, unsigned int *woken_id)
 }
 
 task_wait_result task_wait_locked(task_wait_queue *q, unsigned int timeout,
-                                  unsigned int flags, const unsigned int *owner)
+                                  arch_irq_state_t flags, const unsigned int *owner)
 {
     if (!q || !task_blocking_allowed_locked(flags) ||
         (timeout != TASK_WAIT_FOREVER && timeout > 0x7FFFFFFFu))
@@ -256,23 +211,21 @@ void task_mutex_transfer_locked(unsigned int old_id, unsigned int new_id)
 static int frame_valid(const task_control_block *t, const interrupt_frame *f,
                        unsigned int slot)
 {
-    task_word p = (task_word)f;
     task_word minimum = t->low + (slot ? TASK_LOW_PAD : 0u);
-    return p >= minimum && p <= t->top - sizeof *f &&
-           !(p & 3u) && (f->cs & 0xFFFFu) == 0x08u && (f->eflags & 2u);
+    return arch_context_valid(f, minimum, t->top);
 }
 
 static int task_stack_valid(unsigned int slot, const task_control_block *t)
 {
-    unsigned int pa;
+    phys_addr_t pa;
     if (slot) {
-        unsigned int guard = task_guard_address(slot);
+        virt_addr_t guard = task_guard_address(slot);
         if (t->low != guard + VMM_PAGE_SIZE ||
             t->top != t->low + TASK_STACK_BYTES ||
             vmm_translate(guard, &pa))
             return 0;
         for (unsigned int i = 0; i < VMM_STACK_PAGES; ++i)
-            if (!vmm_translate((unsigned int)t->low + i * VMM_PAGE_SIZE, &pa))
+            if (!vmm_translate((virt_addr_t)t->low + i * VMM_PAGE_SIZE, &pa))
                 return 0;
         const volatile unsigned int *canary =
             (const volatile unsigned int *)t->low;
@@ -320,7 +273,7 @@ static int task_validate_locked(void)
 
 int task_validate(void)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     int ok = task_validate_locked();
     task_irq_restore(flags);
     return ok;
@@ -328,8 +281,8 @@ int task_validate(void)
 
 int task_initialize(void)
 {
-    unsigned int flags = task_irq_save();
-    if (task_initialized || (flags & TASK_IF) ||
+    arch_irq_state_t flags = task_irq_save();
+    if (task_initialized || arch_irq_state_enabled(flags) ||
         !vmm_stack_available() || !heap_validate()) {
         task_irq_restore(flags);
         return 0;
@@ -355,7 +308,7 @@ static __attribute__((noreturn)) void task_bootstrap(void)
     task_exit(); /* returning from entry is a normal termination */
 }
 
-static void task_release_pages(unsigned int low, unsigned int count)
+static void task_release_pages(virt_addr_t low, unsigned int count)
 {
     while (count) {
         --count;
@@ -366,7 +319,7 @@ static void task_release_pages(unsigned int low, unsigned int count)
 
 unsigned int task_create(task_entry entry, void *arg)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (!task_initialized || !entry || !task_next_id || task_next_id == TASK_NO_OWNER) {
         task_irq_restore(flags);
         return 0;
@@ -379,13 +332,14 @@ unsigned int task_create(task_entry entry, void *arg)
         return 0;
     }
 
-    unsigned int guard = task_guard_address(slot);
-    unsigned int low = guard + VMM_PAGE_SIZE;
-    unsigned int pa, mapped = 0;
+    virt_addr_t guard = task_guard_address(slot);
+    virt_addr_t low = guard + VMM_PAGE_SIZE;
+    phys_addr_t pa;
+    unsigned int mapped = 0;
     if (vmm_translate(guard, &pa))
         interrupts_panic("Task guard page unexpectedly mapped");
     while (mapped < VMM_STACK_PAGES) {
-        unsigned int va = low + mapped * VMM_PAGE_SIZE;
+        virt_addr_t va = low + mapped * VMM_PAGE_SIZE;
         if (vmm_translate(va, &pa))
             interrupts_panic("Task slot unexpectedly mapped");
         if (!vmm_stack_map_page(va)) {
@@ -412,16 +366,9 @@ unsigned int task_create(task_entry entry, void *arg)
     t->top = low + TASK_STACK_BYTES;
     t->entry = entry;
     t->arg = arg;
-    /* Synthetic normalized interrupt frame, plus dummy return address.
-       IRETD leaves ESP=top-4, the i386 C function entry alignment. */
-    interrupt_frame *frame = (interrupt_frame *)(t->top - TASK_FRAME_BYTES);
-    *frame = (interrupt_frame){0};
-    frame->esp_saved = (unsigned int)(task_word)frame + 32u;
-    frame->eip = (unsigned int)(task_word)task_bootstrap;
-    frame->cs = 0x08u;
-    frame->eflags = 2u | (task_runtime_enabled ? TASK_IF : flags);
-    *(unsigned int *)(t->top - 4u) = 0;
-    t->frame = frame;
+    /* Backend builds the exact synthetic return frame. */
+    t->frame = arch_context_create(t->top, task_bootstrap,
+                                   task_runtime_enabled ? ARCH_IRQ_ENABLED_STATE : flags);
     task_slots[slot] = t;
     if (!task_validate()) interrupts_panic("Constructed task context invalid");
     unsigned int id = t->id;
@@ -511,7 +458,7 @@ interrupt_frame *task_schedule_trap(interrupt_frame *frame)
 
 int task_yield(void)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (!task_initialized || preempt_depth ||
         task_current_slot == task_idle_slot) {
         task_irq_restore(flags);
@@ -530,8 +477,8 @@ int task_yield(void)
 
 int task_sleep_ticks(unsigned int ticks)
 {
-    unsigned int flags = task_irq_save();
-    if (!task_runtime_enabled || !(flags & TASK_IF) || preempt_depth ||
+    arch_irq_state_t flags = task_irq_save();
+    if (!task_runtime_enabled || !arch_irq_state_enabled(flags) || preempt_depth ||
         task_current_slot == task_idle_slot || ticks > 0x7FFFFFFFu) {
         task_irq_restore(flags);
         return 0;
@@ -562,7 +509,7 @@ __attribute__((noreturn)) void task_exit(void)
 
 int task_reap(unsigned int id)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (!task_initialized || task_current_slot != 0 || !id) {
         task_irq_restore(flags);
         return 0;
@@ -575,7 +522,7 @@ int task_reap(unsigned int id)
         return 0;
     }
     task_control_block *t = task_slots[slot];
-    unsigned int low = (unsigned int)t->low;
+    unsigned int low = (virt_addr_t)t->low;
     task_slots[slot] = 0;
     task_release_pages(low, VMM_STACK_PAGES);
     if (!kfree(t)) interrupts_panic("Task TCB ownership lost");
@@ -590,7 +537,7 @@ unsigned int task_current_id(void)
 
 task_state task_get_state(unsigned int id)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     unsigned int slot = task_initialized ? task_find_slot(id) : NO_SLOT;
     task_state state = slot == NO_SLOT ? TASK_UNKNOWN : task_slots[slot]->state;
     task_irq_restore(flags);
@@ -599,7 +546,7 @@ task_state task_get_state(unsigned int id)
 
 int task_get_stats(task_stats *out)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (!out || !task_initialized) { task_irq_restore(flags); return 0; }
     task_stats s = {0};
     s.current_id = task_current_id();
@@ -641,7 +588,7 @@ static void task_test_entry(void *arg)
 {
     unsigned int index = (unsigned int)(task_word)arg;
     volatile unsigned int local = 0xA55A1234u + index;
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     task_irq_restore(flags);
     if (index > 1u || flags || task_current_id() != task_test_ids[index] ||
         !task_validate() || task_test_length >= 4u) {
@@ -651,7 +598,7 @@ static void task_test_entry(void *arg)
     task_test_trace[task_test_length++] = index + 1u;
     /* This suspends inside assembly, then tests four i386 nonvolatile
        GPRs after resumption, in addition to the live local stack value. */
-    if (!task_register_probe() || local != 0xA55A1234u + index ||
+    if (!arch_context_probe() || local != 0xA55A1234u + index ||
         task_current_id() != task_test_ids[index] || task_test_length >= 4u)
         task_test_failed = 1;
     else task_test_trace[task_test_length++] = index + 3u;
@@ -662,7 +609,7 @@ static void task_test_once(void *arg) { (void)arg; }
 
 int task_self_test(void)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     task_irq_restore(flags);
     if (flags || !task_validate() || task_current_slot != 0 || task_test_passed)
         return 0;
@@ -704,15 +651,13 @@ static void task_idle(void *arg)
 {
     (void)arg;
     for (;;) {
-#ifndef SNAROS_SCHED_TEST
-        __asm__ volatile ("sti; hlt" ::: "memory");
-#endif
+        arch_cpu_idle();
     }
 }
 
 int task_runtime_start(void)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (flags || !task_test_passed || task_runtime_enabled ||
         task_current_slot || preempt_depth) {
         task_irq_restore(flags);
@@ -721,7 +666,7 @@ int task_runtime_start(void)
     unsigned int id = task_create(task_idle, 0);
     if (!id) return 0;
     task_idle_slot = task_find_slot(id);
-    task_slots[task_idle_slot]->frame->eflags |= TASK_IF;
+    arch_context_enable_irq(task_slots[task_idle_slot]->frame);
     task_runtime_enabled = 1;
     return 1; /* kernel enables interrupts after this returns */
 }
@@ -729,7 +674,7 @@ int task_runtime_start(void)
 static void task_probe_worker(void *arg)
 {
     (void)arg;
-    task_probe_result = task_irq_register_probe() ? 1u : 2u;
+    task_probe_result = arch_context_irq_probe() ? 1u : 2u;
 }
 
 /* Real timer test: neither root nor probe yields during the handshake.
@@ -739,8 +684,8 @@ int task_runtime_self_test(void)
 {
     if (!task_runtime_enabled || task_runtime_test_passed || task_current_slot)
         return 0;
-    unsigned int flags = task_irq_save();
-    if (!(flags & TASK_IF)) { task_irq_restore(flags); return 0; }
+    arch_irq_state_t flags = task_irq_save();
+    if (!arch_irq_state_enabled(flags)) { task_irq_restore(flags); return 0; }
     task_probe_entered = task_probe_release = task_probe_result = 0;
     unsigned int before = task_preemptions, deferred = task_deferred_ticks;
     unsigned int id = task_create(task_probe_worker, 0);
@@ -815,9 +760,9 @@ int task_demo_start(void)
 static void task_guard_writer(void *arg)
 {
     (void)arg;
-    unsigned int guard = task_guard_address(task_current_slot);
+    virt_addr_t guard = task_guard_address(task_current_slot);
     /* Deliberate supervisor write to the first worker slot's unmapped guard. */
-    __asm__ volatile ("movl $0xBAD0BAD0,(%0)" : : "r"((task_word)guard) : "memory");
+    arch_cpu_fault_write32(guard, 0xBAD0BAD0u);
     interrupts_panic("Guard page write unexpectedly succeeded");
 }
 

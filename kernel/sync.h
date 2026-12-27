@@ -24,7 +24,8 @@ typedef struct {
 typedef struct { unsigned int magic, depth, owner; } sync_spinlock;
 typedef struct {
     sync_spinlock *lock;
-    unsigned int flags, depth;
+    arch_irq_state_t flags;
+    unsigned int depth;
 } sync_spin_token;
 
 typedef struct {

@@ -2,12 +2,13 @@
 #define SNAROS_TASK_H
 #include "vmm.h"
 #include "interrupts.h"
+#include <arch/cpu.h>
 
 #define TASK_MAX_TASKS (VMM_STACK_SLOTS + 1u)
 #define TASK_STACK_BYTES (VMM_STACK_PAGES * VMM_PAGE_SIZE)
 #define TASK_QUANTUM_TICKS 3u
-#define TASK_SCHEDULE_VECTOR 0x30u
-#define TASK_IF 0x200u
+#define TASK_SCHEDULE_VECTOR ARCH_SCHEDULE_VECTOR
+#define TASK_IF ARCH_IRQ_ENABLED_STATE /* compatibility for hosted probes */
 #define TASK_WAIT_FOREVER 0xFFFFFFFFu
 #define TASK_NO_OWNER 0xFFFFFFFFu
 
@@ -65,11 +66,11 @@ void task_preempt_enable(void);
    Return from wait still has IF clear. Timeout 0 polls; FOREVER is untimed.
    owner points to the live mutex owner ID for cycle detection, or NULL.
    A wake publishes READY but does not switch from an IRQ. */
-unsigned int task_irq_save(void);
-void task_irq_restore(unsigned int flags);
-int task_blocking_allowed_locked(unsigned int original_flags);
+arch_irq_state_t task_irq_save(void);
+void task_irq_restore(arch_irq_state_t flags);
+int task_blocking_allowed_locked(arch_irq_state_t original_flags);
 task_wait_result task_wait_locked(task_wait_queue *q, unsigned int timeout,
-                                  unsigned int original_flags,
+                                  arch_irq_state_t original_flags,
                                   const unsigned int *owner);
 int task_wait_wake_one_locked(task_wait_queue *q, unsigned int *woken_id);
 /* Internal mutex ownership accounting; TASK_NO_OWNER denotes no task. */

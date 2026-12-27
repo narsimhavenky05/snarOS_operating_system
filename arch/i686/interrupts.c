@@ -5,10 +5,12 @@
 #include "vmm.h"
 #include "task.h"
 #include "serial.h"
+#include <arch/cpu.h>
+#include <arch/console.h>
 #include <stddef.h>
 
 #define IDT_COUNT 256u
-#define KERNEL_CODE_SELECTOR 0x08u
+#define KERNEL_CODE_SELECTOR ARCH_KERNEL_CODE_SELECTOR
 #define INTERRUPT_GATE 0x8Eu
 
 #ifndef SNAROS_EXCEPTION_TEST
@@ -68,7 +70,7 @@ static const char *const exception_names[32] = {
 };
 
 /* Avoid editor and terminal state entirely during panic. */
-#define VGA ((volatile unsigned short *)0xB8000u)
+#define VGA (arch_console_cells())
 static unsigned int panic_pos;
 static unsigned char panic_color;
 
@@ -100,13 +102,13 @@ static void field(const char *name, unsigned int value)
 
 static __attribute__((noreturn)) void halt_forever(void)
 {
-    __asm__ volatile ("cli" ::: "memory");
+    arch_irq_disable();
     for (;;) __asm__ volatile ("hlt" ::: "memory");
 }
 
 static void panic_header(void)
 {
-    __asm__ volatile ("cli" ::: "memory");
+    arch_irq_disable();
     if (panic_active) halt_forever();
     panic_active = 1;
     serial_write("SNAROS P16 PANIC\n");
@@ -194,7 +196,7 @@ interrupt_frame *interrupt_dispatch(interrupt_frame *frame)
 void interrupts_initialize(void)
 {
     idtr descriptor, readback;
-    __asm__ volatile ("cli" ::: "memory");
+    arch_irq_disable();
     breakpoint_count = 0;
     panic_active = 0;
 
@@ -232,12 +234,12 @@ void interrupts_run_configured_test(void)
     interrupts_panic("General protection test unexpectedly returned");
 #elif SNAROS_EXCEPTION_TEST == 4
     /* Unmapped null page: use inline asm, not undefined C null dereference. */
-    __asm__ volatile ("movl (%0), %%eax" : : "r"(0u) : "eax", "memory");
+    arch_cpu_fault_read32(0);
     interrupts_panic("Not-present page fault test unexpectedly returned");
 #elif SNAROS_EXCEPTION_TEST == 5
     if (!vmm_alloc_page_at(VMM_BASE, 0))
         interrupts_panic("Could not prepare read-only page fault test");
-    __asm__ volatile ("movl $0x12345678, (%0)" : : "r"(VMM_BASE) : "memory");
+    arch_cpu_fault_write32(VMM_BASE, 0x12345678u);
     interrupts_panic("Write protection fault test unexpectedly returned");
 #elif SNAROS_EXCEPTION_TEST == 6
     task_run_guard_test();
@@ -247,5 +249,5 @@ void interrupts_run_configured_test(void)
 
 void interrupts_enable(void)
 {
-    __asm__ volatile ("sti" ::: "memory");
+    arch_irq_enable();
 }

@@ -1,11 +1,11 @@
 #include "pmm.h"
 #include "memory_lock.h"
 
-#define ADDRESS_LIMIT 0x100000000ull
-#define FRAME_COUNT 1048576u
-#define FIRST_FRAME 256u
+#define ADDRESS_LIMIT ARCH_PHYSICAL_LIMIT
+#define FRAME_COUNT ((unsigned int)(ARCH_PHYSICAL_LIMIT / PMM_PAGE_SIZE))
+#define FIRST_FRAME (ARCH_ALLOCATABLE_PHYS_START / PMM_PAGE_SIZE)
 #define BITMAP_BYTES (FRAME_COUNT / 8u)
-#define E820_USABLE 1u
+#define E820_USABLE BOOT_MEMORY_USABLE
 
 _Static_assert(sizeof(unsigned int) == 4 && sizeof(unsigned long long) == 8,
                "Requires exact integer widths");
@@ -34,14 +34,14 @@ static void set_bit(unsigned char *map, unsigned int frame, int value)
 static int range_usable(const boot_memory_range *range)
 {
     /* Reject nonvolatile ranges as normal RAM, even if marked type 1. */
-    return range->type == E820_USABLE && !(range->attributes & 2u);
+    return range->type == E820_USABLE && !(range->attributes & BOOT_MEMORY_NONVOLATILE);
 }
 
 static void apply_range(const boot_memory_range *range, int make_eligible)
 {
     unsigned long long start = range->base;
     unsigned long long length = range->length;
-    if (!(range->attributes & 1u) || !length || start >= ADDRESS_LIMIT)
+    if (!(range->attributes & BOOT_MEMORY_VALID) || !length || start >= ADDRESS_LIMIT)
         return;
 
     /* Clip before adding: handles ranges that extend past 4 GiB or wrap. */
@@ -93,7 +93,7 @@ unsigned int pmm_map_entries(void) { return map_entries; }
 unsigned int pmm_total_frames(void) { return total_frames; }
 unsigned int pmm_free_frames(void) { return free_frames; }
 
-static unsigned int pmm_alloc_frame_locked(void)
+static phys_addr_t pmm_alloc_frame_locked(void)
 {
     if (!free_frames) return 0;
     /* next_hint is a lower bound: earlier frames are unavailable/in use. */
@@ -107,7 +107,7 @@ static unsigned int pmm_alloc_frame_locked(void)
     return 0; /* Defensive: unreachable if counters and bitmaps agree. */
 }
 
-static int pmm_free_frame_locked(unsigned int physical_address)
+static int pmm_free_frame_locked(phys_addr_t physical_address)
 {
     if (physical_address & (PMM_PAGE_SIZE - 1u)) return 0;
     unsigned int frame = physical_address >> 12;
@@ -122,16 +122,16 @@ static int pmm_free_frame_locked(unsigned int physical_address)
 int pmm_self_test(void)
 {
     unsigned int before = pmm_free_frames();
-    if (before < 2u || pmm_free_frame(0) || pmm_free_frame(0x10000u))
+    if (before < 2u || pmm_free_frame(0) || pmm_free_frame(ARCH_KERNEL_LOAD))
         return 0;
-    unsigned int a = pmm_alloc_frame(), b = pmm_alloc_frame();
+    phys_addr_t a = pmm_alloc_frame(), b = pmm_alloc_frame();
     if (!a || !b || a == b || (a & 4095u) || (b & 4095u) ||
         pmm_free_frames() != before - 2u || pmm_free_frame(a + 1u))
         return 0;
 
     /* Flat identity addressing: test real backing RAM, not only bitmaps. */
-    volatile unsigned int *pa = (volatile unsigned int *)(__UINTPTR_TYPE__)a;
-    volatile unsigned int *pb = (volatile unsigned int *)(__UINTPTR_TYPE__)b;
+    volatile unsigned int *pa = (volatile unsigned int *)(arch_ptr_t)a;
+    volatile unsigned int *pb = (volatile unsigned int *)(arch_ptr_t)b;
     unsigned int a0 = pa[0], a1 = pa[1023], b0 = pb[0], b1 = pb[1023];
     pa[0] = 0x13579BDFu; pa[1023] = 0x2468ACE0u;
     pb[0] = 0xA55AA55Au; pb[1023] = 0x5AA55AA5u;
@@ -141,21 +141,21 @@ int pmm_self_test(void)
 
     if (!pmm_free_frame(a) || pmm_free_frame(a) || !pmm_free_frame(b))
         return 0;
-    unsigned int again = pmm_alloc_frame();
+    phys_addr_t again = pmm_alloc_frame();
     if (again != a || !pmm_free_frame(again)) return 0;
     return valid && pmm_free_frames() == before;
 }
 
 /* Public, nestable preemption-safe transactions. */
-unsigned int pmm_alloc_frame(void)
+phys_addr_t pmm_alloc_frame(void)
 {
     memory_lock();
-    unsigned int result = pmm_alloc_frame_locked();
+    phys_addr_t result = pmm_alloc_frame_locked();
     memory_unlock();
     return result;
 }
 
-int pmm_free_frame(unsigned int physical_address)
+int pmm_free_frame(phys_addr_t physical_address)
 {
     memory_lock();
     int result = pmm_free_frame_locked(physical_address);

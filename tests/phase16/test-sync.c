@@ -8,7 +8,7 @@
 #include <sys/mman.h>
 #include <ucontext.h>
 #include "../../kernel/pmm.c"
-#include "../../kernel/vmm.c"
+#include "../../arch/i686/vmm.c"
 #include "../../kernel/heap.c"
 #include "../../kernel/timer.c"
 #include "../../kernel/task.c"

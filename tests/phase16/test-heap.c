@@ -5,7 +5,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include "../../kernel/pmm.c"
-#include "../../kernel/vmm.c"
+#include "../../arch/i686/vmm.c"
 #include "../../kernel/heap.c"
 #include "vmm-mock.h"
 
@@ -56,6 +56,19 @@ int main(void)
     test_stats(0, 0);
     assert(pmm_free_frames() == 128 && !vmm_allocated_pages());
     puts("PASS: boot heap self-test and complete PMM/VMM restoration");
+    /* The hosted process is 64-bit, but the reference heap is bounded. */
+    if (SIZE_MAX > UINT32_MAX) {
+        size_t oversized = (size_t)UINT32_MAX + 1u;
+        unsigned char *small = kmalloc(16);
+        assert(small);
+        small[0] = 0x5A;
+        assert(!kmalloc(oversized) && !kcalloc(oversized, 1) &&
+               !kcalloc(1, oversized) && !krealloc(small, oversized));
+        assert(small[0] == 0x5A && kfree(small) && heap_trim());
+        assert(pmm_free_frames() == 128 && !vmm_allocated_pages());
+        puts("PASS: size_t API rejects requests above reference width without truncation");
+    }
+
 
     /* Exact boundary and split/no-split behaviour. */
     unsigned char *a = kmalloc(1), *b = kmalloc(1), *c = kmalloc(1);

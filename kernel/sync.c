@@ -22,7 +22,7 @@ void sync_mutex_initialize(sync_mutex *m)
 
 task_wait_result sync_mutex_lock(sync_mutex *m, unsigned int timeout)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     task_wait_result result = TASK_WAIT_INVALID;
     if (!m || m->magic != SYNC_MUTEX_MAGIC || !sync_timeout_valid(timeout) || !task_blocking_allowed_locked(flags))
         goto done;
@@ -47,7 +47,7 @@ done:
 
 int sync_mutex_unlock(sync_mutex *m)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     unsigned int self = task_current_id();
     if (!m || m->magic != SYNC_MUTEX_MAGIC || !task_blocking_allowed_locked(flags) || m->owner != self) {
         task_irq_restore(flags);
@@ -73,7 +73,7 @@ int sync_semaphore_initialize(sync_semaphore *s, unsigned int initial,
 
 task_wait_result sync_semaphore_wait(sync_semaphore *s, unsigned int timeout)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     task_wait_result result = TASK_WAIT_INVALID;
     if (!s || s->magic != SYNC_SEM_MAGIC || !s->maximum || s->count > s->maximum ||
         !sync_timeout_valid(timeout) || !task_blocking_allowed_locked(flags))
@@ -93,7 +93,7 @@ done:
 
 int sync_semaphore_post(sync_semaphore *s)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     int ok = 0;
     if (s && s->magic == SYNC_SEM_MAGIC && s->maximum && s->count <= s->maximum) {
         if (s->waiters.count && s->count)
@@ -117,7 +117,7 @@ void sync_spin_initialize(sync_spinlock *lock)
 
 int sync_spin_try_lock_irqsave(sync_spinlock *lock, sync_spin_token *token)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (!lock || lock->magic != SYNC_SPIN_MAGIC || !token || token->lock || lock->depth || sync_spin_depth == 0xFFFFFFFFu) {
         task_irq_restore(flags);
         return 0;
@@ -132,9 +132,9 @@ int sync_spin_try_lock_irqsave(sync_spinlock *lock, sync_spin_token *token)
 
 int sync_spin_unlock_irqrestore(sync_spin_token *token)
 {
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     if (!token || !token->lock || !token->depth ||
-        (flags & TASK_IF) || token->depth != sync_spin_depth ||
+        arch_irq_state_enabled(flags) || token->depth != sync_spin_depth ||
         token->lock->magic != SYNC_SPIN_MAGIC ||
         token->lock->depth != token->depth ||
         token->lock->owner != task_current_id()) {
@@ -153,7 +153,7 @@ int sync_spin_unlock_irqrestore(sync_spin_token *token)
 int sync_get_stats(sync_stats *out)
 {
     if (!out) return 0;
-    unsigned int flags = task_irq_save();
+    arch_irq_state_t flags = task_irq_save();
     *out = (sync_stats){sync_handoffs, sync_sem_grants, sync_deadlocks,
                         sync_spin_acquires, sync_test_passed};
     task_irq_restore(flags);
@@ -247,8 +247,8 @@ int sync_runtime_self_test(void)
         sync_spin_unlock_irqrestore(&x) || task_yield() || task_sleep_ticks(1) ||
         !sync_spin_unlock_irqrestore(&y) || !sync_spin_unlock_irqrestore(&x) ||
         sync_spin_unlock_irqrestore(&x)) return 0;
-    unsigned int flags = task_irq_save();
-    int if_ok = !!(flags & TASK_IF);
+    arch_irq_state_t flags = task_irq_save();
+    int if_ok = !!arch_irq_state_enabled(flags);
     task_irq_restore(flags);
     if (!if_ok) return 0;
 

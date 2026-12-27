@@ -22,25 +22,26 @@ _Static_assert((HEAP_BASE % VMM_PAGE_SIZE) == 0 &&
                VMM_PAGE_SIZE % HEAP_ALIGNMENT == 0,
                "Heap region and page size must satisfy alignment");
 
-static unsigned int heap_end, heap_ready, heap_poisoned;
+static virt_addr_t heap_end;
+static unsigned int heap_ready, heap_poisoned;
 
-static heap_block *heap_header(unsigned int address)
+static heap_block *heap_header(virt_addr_t address)
 {
-    return (heap_block *)(__UINTPTR_TYPE__)address;
+    return (heap_block *)(arch_ptr_t)address;
 }
 
-static unsigned int heap_address(const void *ptr)
+static virt_addr_t heap_address(const void *ptr)
 {
-    return (unsigned int)(__UINTPTR_TYPE__)ptr;
+    return (virt_addr_t)(arch_ptr_t)ptr;
 }
 
-static unsigned int heap_tag(unsigned int a, const heap_block *b)
+static unsigned int heap_tag(virt_addr_t a, const heap_block *b)
 {
     return TAG_COOKIE ^ a ^ b->span ^ (b->prev_span * 33u) ^
            (b->requested * 65599u);
 }
 
-static void heap_write(unsigned int a, unsigned int span, unsigned int prev,
+static void heap_write(virt_addr_t a, unsigned int span, unsigned int prev,
                        unsigned int requested)
 {
     heap_block *b = heap_header(a);
@@ -50,7 +51,7 @@ static void heap_write(unsigned int a, unsigned int span, unsigned int prev,
     b->tag = heap_tag(a, b);
 }
 
-static void heap_fix_successor(unsigned int a)
+static void heap_fix_successor(virt_addr_t a)
 {
     heap_block *b = heap_header(a);
     unsigned int next = a + b->span;
@@ -189,7 +190,7 @@ static void * kmalloc_locked(unsigned int size)
         heap_block *b = heap_header(a);
         if (!b->requested && b->span >= need) {
             heap_place(a, b->span, need, size);
-            return (void *)(__UINTPTR_TYPE__)(a + HEADER_BYTES);
+            return (void *)(arch_ptr_t)(a + HEADER_BYTES);
         }
         a += b->span;
     }
@@ -197,14 +198,14 @@ static void * kmalloc_locked(unsigned int size)
     /* Free tail grew, or a new block starts at old heap_end. */
     if (tail && !heap_header(tail)->requested) a = tail;
     heap_place(a, heap_header(a)->span, need, size);
-    return (void *)(__UINTPTR_TYPE__)(a + HEADER_BYTES);
+    return (void *)(arch_ptr_t)(a + HEADER_BYTES);
 }
 
 /* Validate the whole chain before matching an EXACT live payload address.
    Interior/unaligned/foreign/stale pointers do not cause arbitrary reads. */
-static unsigned int heap_find(const void *ptr)
+static virt_addr_t heap_find(const void *ptr)
 {
-    __UINTPTR_TYPE__ raw = (__UINTPTR_TYPE__)ptr;
+    arch_ptr_t raw = (arch_ptr_t)ptr;
     if (raw < HEAP_BASE + HEADER_BYTES || raw >= heap_end ||
         (raw & (HEAP_ALIGNMENT - 1u)) || !heap_validate()) return 0;
     for (unsigned int a = HEAP_BASE; a < heap_end; a += heap_header(a)->span)
@@ -296,10 +297,10 @@ int heap_self_test(void)
     heap_stats s;
     unsigned int initial_frames = pmm_free_frames();
     unsigned int initial_pages = vmm_allocated_pages();
-    unsigned int pa;
+    phys_addr_t pa;
     if (!heap_get_stats(&s) || s.mapped_bytes || !kfree(0) ||
         kmalloc(0) || kmalloc(U32_MAX) || kcalloc(U32_MAX, 2) ||
-        kcalloc(0, 8) || kfree((void *)(__UINTPTR_TYPE__)HEAP_BASE) ||
+        kcalloc(0, 8) || kfree((void *)(arch_ptr_t)HEAP_BASE) ||
         vmm_alloc_page_at(HEAP_BASE, 1))
         return 0;
 
@@ -350,8 +351,9 @@ int heap_get_stats(heap_stats *out)
     return result;
 }
 
-void * kmalloc(unsigned int size)
+void * kmalloc(size_t size)
 {
+    if (size > HEAP_CAPACITY) return 0;
     memory_lock();
     void * result = kmalloc_locked(size);
     memory_unlock();
@@ -366,16 +368,18 @@ int kfree(void *ptr)
     return result;
 }
 
-void * kcalloc(unsigned int count, unsigned int size)
+void * kcalloc(size_t count, size_t size)
 {
+    if (count > HEAP_CAPACITY || size > HEAP_CAPACITY) return 0;
     memory_lock();
     void * result = kcalloc_locked(count, size);
     memory_unlock();
     return result;
 }
 
-void * krealloc(void *ptr, unsigned int size)
+void * krealloc(void *ptr, size_t size)
 {
+    if (size > HEAP_CAPACITY) return 0;
     memory_lock();
     void * result = krealloc_locked(ptr, size);
     memory_unlock();

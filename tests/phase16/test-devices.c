@@ -8,7 +8,7 @@
 
 /* Access private state only for hosted unit tests. */
 #include "../../kernel/pmm.c"
-#include "../../kernel/vmm.c"
+#include "../../arch/i686/vmm.c"
 #include "../../kernel/heap.c"
 #include "vmm-mock.h"
 #include "../../kernel/task.c"
@@ -28,7 +28,7 @@ __attribute__((noreturn)) void interrupts_panic(const char *why) {
 #include "../../kernel/timer.c"
 #include "../../kernel/keyboard.c"
 #include "../../kernel/input.c"
-#include "../../kernel/pic.c"
+#include "../../arch/i686/pic.c"
 
 static unsigned char last_out, fake_status, fake_data;
 static unsigned char controller_config = 0x45, config_write;

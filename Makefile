@@ -1,17 +1,17 @@
-AS = nasm
-GAS = i686-elf-as
-CC = i686-elf-gcc
-LD = i686-elf-ld
-OBJCOPY = i686-elf-objcopy
+ARCH ?= i686
+ifneq ($(ARCH),i686)
+$(error Unsupported ARCH=$(ARCH); Phase 17 supports only the verified i686 reference)
+endif
+ARCH_DIR := arch/$(ARCH)
+include $(ARCH_DIR)/target.mk
 
 EXCEPTION_TEST ?= 0
 RAM ?= 128M
 STRICT ?= 0
 
-CFLAGS = -m32 \
+CFLAGS = $(ARCH_CFLAGS) $(ARCH_CPPFLAGS) \
          -std=gnu11 \
          -ffreestanding \
-         -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
          -fno-pie \
          -fno-pic \
          -fno-stack-protector \
@@ -28,48 +28,44 @@ ifeq ($(STRICT),1)
 CFLAGS += -Werror
 endif
 
-LDFLAGS = -m elf_i386 -T linker.ld -z noexecstack
+LDFLAGS = $(ARCH_LDFLAGS)
 
 BUILD = build
 
-C_SOURCES = $(wildcard kernel/*.c)
-C_OBJECTS = $(patsubst kernel/%.c,$(BUILD)/%.o,$(C_SOURCES))
-ASM_SOURCES = $(filter-out kernel/entry.asm,$(wildcard kernel/*.asm))
-ASM_OBJECTS = $(patsubst kernel/%.asm,$(BUILD)/%.o,$(ASM_SOURCES))
-
-GAS_SOURCES = $(wildcard kernel/*.s)
-GAS_OBJECTS = $(patsubst kernel/%.s,$(BUILD)/%.o,$(GAS_SOURCES))
-
-KERNEL_OBJECTS = $(BUILD)/entry.o $(ASM_OBJECTS) $(GAS_OBJECTS) $(C_OBJECTS)
+C_SOURCES = $(wildcard kernel/*.c) $(wildcard $(ARCH_DIR)/*.c)
+# Different directories have different object paths; no name collisions.
+C_OBJECTS = $(patsubst %.c,$(BUILD)/%.o,$(C_SOURCES))
+ARCH_ASM_OBJECTS = $(BUILD)/$(ARCH_DIR)/entry.o $(BUILD)/$(ARCH_DIR)/isr.o $(BUILD)/$(ARCH_DIR)/context.o
+KERNEL_OBJECTS = $(ARCH_ASM_OBJECTS) $(C_OBJECTS)
 DEPENDENCIES = $(C_OBJECTS:.o=.d)
 
-.PHONY: all run clean rebuild info audit host-test regression test-ud test-de test-gp test-pf test-wp test-guard
+.PHONY: arch-check all run clean rebuild info audit host-test regression test-ud test-de test-gp test-pf test-wp test-guard
 
 all: $(BUILD)/snarOS.img
 
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/entry.o: kernel/entry.asm Makefile | $(BUILD)
-	$(AS) -f elf32 $< -o $@
+$(BUILD)/$(ARCH_DIR)/%.o: $(ARCH_DIR)/%.asm Makefile $(ARCH_DIR)/target.mk | $(BUILD)
+	mkdir -p $(@D)
+	$(AS) -f $(ARCH_NASM_FORMAT) $< -o $@
 
-$(BUILD)/%.o: kernel/%.asm Makefile | $(BUILD)
-	$(AS) -f elf32 $< -o $@
+$(BUILD)/$(ARCH_DIR)/%.o: $(ARCH_DIR)/%.s Makefile $(ARCH_DIR)/target.mk | $(BUILD)
+	mkdir -p $(@D)
+	$(GAS) $(ARCH_GAS_FLAGS) $< -o $@
 
-$(BUILD)/%.o: kernel/%.s Makefile | $(BUILD)
-	$(GAS) --32 --divide $< -o $@
-
-$(BUILD)/%.o: kernel/%.c Makefile | $(BUILD)
+$(BUILD)/%.o: %.c Makefile $(ARCH_DIR)/target.mk | $(BUILD)
+	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/kernel.elf: $(KERNEL_OBJECTS) linker.ld Makefile
+$(BUILD)/kernel.elf: $(KERNEL_OBJECTS) linker.ld Makefile $(ARCH_DIR)/target.mk
 	$(LD) $(LDFLAGS) -o $@ $(KERNEL_OBJECTS)
 
 $(BUILD)/kernel.bin: $(BUILD)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
 $(BUILD)/boot.bin: boot/boot.s boot/layout.inc Makefile | $(BUILD)
-	$(GAS) --32 --divide boot/boot.s -o $(BUILD)/boot-stage1.o
+	$(GAS) $(ARCH_GAS_FLAGS) boot/boot.s -o $(BUILD)/boot-stage1.o
 	$(LD) -m elf_i386 -Ttext 0x7C00 -e _start --oformat binary -o $@ $(BUILD)/boot-stage1.o
 	test "$$(stat -c%s $@)" -eq 512
 
@@ -82,7 +78,7 @@ $(BUILD)/stage2.bin: boot/stage2.s boot/layout.inc $(BUILD)/kernel.bin Makefile
 	    exit 1; \
 	fi; \
 	echo "Building stage 2 for $$KERNEL_SECTORS kernel sectors..."; \
-	$(GAS) --32 --divide --defsym KERNEL_SECTORS=$$KERNEL_SECTORS boot/stage2.s -o $(BUILD)/boot-stage2.o
+	$(GAS) $(ARCH_GAS_FLAGS) --defsym KERNEL_SECTORS=$$KERNEL_SECTORS boot/stage2.s -o $(BUILD)/boot-stage2.o
 	$(LD) -m elf_i386 -Ttext 0x8000 -e _start --oformat binary -o $@ $(BUILD)/boot-stage2.o
 	test "$$(stat -c%s $@)" -eq 2048
 
@@ -101,7 +97,7 @@ $(BUILD)/snarOS.img: $(BUILD)/boot.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin
 	echo "snarOS image built successfully."
 
 run: $(BUILD)/snarOS.img
-	qemu-system-i386 -m $(RAM) -no-reboot -serial file:$(BUILD)/serial.log -drive format=raw,file=$(BUILD)/snarOS.img,if=ide
+	$(ARCH_QEMU) -m $(RAM) -no-reboot -serial file:$(BUILD)/serial.log -drive format=raw,file=$(BUILD)/snarOS.img,if=ide
 
 info: $(BUILD)/snarOS.img
 	@echo "===== snarOS Build Information ====="
@@ -147,3 +143,6 @@ host-test:
 
 regression:
 	bash scripts/phase16-regression.sh
+
+arch-check:
+	python3 scripts/phase17-arch-check.py
