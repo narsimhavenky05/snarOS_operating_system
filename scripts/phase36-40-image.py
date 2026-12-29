@@ -4,6 +4,8 @@ import os,struct,sys,tempfile
 from pathlib import Path
 image,elf=map(Path,sys.argv[1:3])
 program=elf.read_bytes()
+extra=Path(sys.argv[3]).read_bytes() if len(sys.argv)>3 else b""
+if len(extra)>65536:raise SystemExit("Unsupported second ELF length")
 if not 0<len(program)<=65536:raise SystemExit("Unsupported demo ELF length")
 SECTOR=512;TOTAL=131072;RESERVED=32;FAT=1024;DATA=RESERVED+2*FAT
 CLUSTERS=TOTAL-DATA
@@ -36,9 +38,12 @@ fragment=bytes(ord("A")+i%26 for i in range(1301))
 elf_ids=list(range(16,16+2*((len(program)+511)//512),2))
 for c in (2,3,4,5):chain([c])
 chain([6,9,7]);chain(elf_ids)
-root=entry("README.TXT",0x20,5,len(readme))+entry("DOCS",0x10,3)+entry("BIN",0x10,4)
-docs=dots(3,0)+entry("CHAIN.TXT",0x20,6,len(fragment))+entry("EMPTY.TXT",0x20,0,0)
-bin_dir=dots(4,0)+entry("HELLO.ELF",0x20,elf_ids[0],len(program))
+extra_ids=list(range(512,512+(len(extra)+511)//512))
+if extra:chain(extra_ids)
+root=entry("README.TXT",0x21,5,len(readme))+entry("DOCS",0x10,3)+entry("BIN",0x10,4)
+docs=dots(3,0)+entry("CHAIN.TXT",0x21,6,len(fragment))+entry("EMPTY.TXT",0x21,0,0)
+bin_dir=dots(4,0)+entry("HELLO.ELF",0x21,elf_ids[0],len(program))
+if extra:bin_dir+=entry("FSTEST.ELF",0x21,extra_ids[0],len(extra))
 image.parent.mkdir(parents=True,exist_ok=True)
 fd,temp=tempfile.mkstemp(prefix=".fat32-",dir=image.parent)
 try:
@@ -53,6 +58,7 @@ try:
         sector(RESERVED,fat);sector(RESERVED+FAT,fat)
         clusters([2],root);clusters([3],docs);clusters([4],bin_dir)
         clusters([5],readme);clusters([6,9,7],fragment);clusters(elf_ids,program)
+        if extra:clusters(extra_ids,extra)
     os.replace(temp,image)
 finally:
     Path(temp).unlink(missing_ok=True)

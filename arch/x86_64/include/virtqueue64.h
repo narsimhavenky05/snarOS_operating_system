@@ -17,4 +17,7 @@ static inline void vq64_w32(volatile uint8_t *p,unsigned off,uint32_t v){*(volat
 static inline void vq64_w64(volatile uint8_t *p,unsigned off,uint64_t v){vq64_w32(p,off,(uint32_t)v);vq64_w32(p,off+4,(uint32_t)(v>>32));}
 int vq64_submit(volatile uint8_t *,uint64_t,uint16_t,uint64_t);
 int vq64_finish(volatile uint8_t *,uint16_t,void *);
+enum {VQ64_IN=0,VQ64_OUT=1,VQ64_FLUSH=4};
+int vq64_submit_op(volatile uint8_t *,uint64_t,uint16_t,uint64_t,unsigned,const void *);
+int vq64_finish_op(volatile uint8_t *,uint16_t,unsigned,void *);
 #endif

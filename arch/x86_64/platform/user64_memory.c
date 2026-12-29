@@ -69,3 +69,13 @@ int user64_space_load(struct user64_space *s,const void *data,size_t size,uint64
 fail:
     user64_space_destroy(s);return 0;
 }
+int user64_copy_to(const struct user64_space *s,uint64_t dst,const void *src,size_t n)
+{
+    if(!s||!s->pt||(!src&&n)||n>256||dst<USER64_BASE||dst>=USER64_TOP||n>USER64_TOP-dst)return 0;
+    for(size_t i=0;i<n;i++){
+        uint64_t e=table(s->pt)[(dst+i-USER64_BASE)/4096];
+        if((e&7)!=7||!(e&MASK))return 0;
+    }
+    for(size_t i=0;i<n;i++)*(uint8_t *)(uintptr_t)user64_physical(s,dst+i)=((const uint8_t *)src)[i];
+    return 1;
+}

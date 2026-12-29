@@ -87,6 +87,12 @@ int main(int argc,char **argv)
     assert(!user64_copy_from(&a,out,USER64_TOP-1,2));
     for(uint64_t va=USER64_STACK;va<USER64_TOP;va+=4096)
         assert((pt[(va-USER64_BASE)/4096]&(7|VMM64_NX))==(7|VMM64_NX));
+    memset(out,0x5a,sizeof out);
+    assert(!user64_copy_to(&a,plan.entry,out,1)&&!user64_copy_to(&a,USER64_GUARD,out,1));
+    assert(!user64_copy_to(&a,USER64_TOP-1,out,2));
+    assert(*(uint8_t *)(uintptr_t)user64_physical(&a,USER64_TOP-1)==0);
+    assert(user64_copy_to(&a,USER64_STACK+4095,out,2));
+    assert(user64_copy_from(&a,out,USER64_STACK+4095,2)&&out[0]==0x5a&&out[1]==0x5a);
     user64_space_destroy(&a);user64_space_destroy(&b);assert(!live&&!a.root&&!b.root);
     for(unsigned i=0;i<needed;i++){
         attempts=0;limit=i;ep=123;

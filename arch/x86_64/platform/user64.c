@@ -4,6 +4,7 @@
 #include "console64.h"
 #include "serial64.h"
 #include "pmm64.h"
+#include "vmm64.h"
 static unsigned entries;
 struct cpu64_frame *user64_syscall(struct cpu64_frame *f)
 {
@@ -27,6 +28,11 @@ struct cpu64_frame *user64_syscall(struct cpu64_frame *f)
     case USER64_YIELD:f->rax=0;return task64_schedule(f,0);
     case USER64_GETPID:f->rax=task64_current();break;
     case USER64_TICKS:f->rax=timer64_ticks();break;
+    case USER64_OPEN:case USER64_READ:case USER64_FILE_WRITE:case USER64_CLOSE:case USER64_SEEK:
+        /* Interrupt gate already disabled IF. Switch to kernel root for storage. */
+        vmm64_select_root(0);
+        f->rax=fd64_syscall(s,f,task64_current());
+        vmm64_select_root(s->root);break;
     default:f->rax=(uint64_t)-38;break;
     }
     return f;

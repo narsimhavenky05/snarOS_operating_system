@@ -50,6 +50,7 @@ MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P31 RING3 OK","SNAROS P32 ADDRESS ISOLATION OK","SNAROS P33 SYSCALLS OK","SNAROS P34 ELF64 LOAD OK","SNAROS P35 PROCESS REAP OK",
     "SNAROS P36 PCI DISCOVERY OK","SNAROS P37 BLOCK DEVICE OK","SNAROS P38 VIRTIO READ OK",
     "SNAROS P39 VFS DIRECTORY OK","SNAROS P40 FAT32 CHAIN OK","SNAROS P40 DISK ELF EXEC OK",
+    "SNAROS P41 PARTITION OK","SNAROS P42 WRITABLE BLOCK READY","SNAROS P43 FAT32 MUTATION READY",
     "SNAROS P18 GOP OK")+SUCCESS_MARKERS+("SNAROS P30 SHELL READY",)
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
 
@@ -118,7 +119,7 @@ def check_growth(low,high):
         raise RuntimeError("Memory-map/PMM growth check failed")
 
 
-def shell_smoke(sockpath,log,proc):
+def shell_smoke(sockpath,log,proc,persisted=False):
     # One key at a time: QEMU injects actual PS/2 make/release events.
     def wait_for(markers,start):
         deadline=time.monotonic()+15
@@ -146,7 +147,7 @@ def shell_smoke(sockpath,log,proc):
                     if "error" in response:raise RuntimeError("QMP: "+str(response))
                     if "return" in response:return response["return"]
             command("qmp_capabilities")
-            for sequence,expected in [
+            cases=[
                 (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version run disk ls cat stat"]),
                 (["e","c","h","o","spc","o","x","backspace","k","ret"],["SNAROS P30 CMD echo","\nok\n"]),
                 (["m","e","m","ret"],["SNAROS P30 CMD mem","Free frames: "]),
@@ -156,15 +157,62 @@ def shell_smoke(sockpath,log,proc):
                 (["d","i","s","k","ret"],["SNAROS P30 CMD disk","FAT32 mounted at /"]),
                 (["l","s","ret"],["SNAROS P30 CMD ls","README.TXT","DOCS/","BIN/"]),
                 (["c","a","t","spc","slash","r","e","a","d","m","e","dot","t","x","t","ret"],["SNAROS P30 CMD cat","snarOS storage online."]),
-                (["r","u","n","spc","slash","b","i","n","slash","h","e","l","l","o","dot","e","l","f","ret"],["SNAROS P30 CMD run","Hello from Ring 3 snarOS!","Process exit: 42"])]:
+                (["r","u","n","spc","slash","b","i","n","slash","h","e","l","l","o","dot","e","l","f","ret"],["SNAROS P30 CMD run","Hello from Ring 3 snarOS!","Process exit: 42"])]
+            def keys(command):
+                mapping={" ":"spc","/":"slash",".":"dot","-":"minus"}
+                return [mapping.get(c,c) for c in command]+["ret"]
+            def test_cmd(line,*expected):
+                cases.append((keys(line),["SNAROS P30 CMD "+line.split()[0]+"\n",*expected]))
+            if not persisted:
+                test_cmd("mkdir /work","\nSaved.\n")
+                test_cmd("cd /work","\n/WORK\n")
+                test_cmd("pwd","\n/WORK\n")
+                test_cmd("write note.txt alpha","\nSaved.\n")
+                test_cmd("append note.txt beta","\nSaved.\n")
+                test_cmd("cat note.txt","\nalphabeta\n")
+                test_cmd("touch temp.txt","\nSaved.\n")
+                test_cmd("rm temp.txt","\nSaved.\n")
+                test_cmd("stat temp.txt","\nPath not found.\n")
+                test_cmd("mkdir temp","\nSaved.\n")
+                test_cmd("rmdir temp","\nSaved.\n")
+                test_cmd("cd ..","\n/\n")
+                test_cmd("run /bin/fstest.elf","Filesystem syscalls OK\n","Process exit: 43")
+                test_cmd("stat /discard.txt","\nPath not found.\n")
+            else:
+                test_cmd("cat /work/note.txt","\nalphabeta\n")
+                test_cmd("cat /fdtest.txt","\nfd persistence proof\n")
+                test_cmd("stat /work/temp.txt","\nPath not found.\n")
+                test_cmd("stat /work/temp","\nPath not found.\n")
+                test_cmd("stat /discard.txt","\nPath not found.\n")
+            for sequence,expected in cases:
                 start=len(log.read_text(errors="replace"))
                 for key in sequence:
                     command("human-monitor-command",{"command-line":"sendkey "+key+" 35"})
                     time.sleep(.10)
                 wait_for(expected,start)
-    print("PASS: real QMP keyboard, IRQ1, backspace, shell help/echo/mem/time/ps/run hello, FAT32 ls/cat and disk ELF")
+    print("PASS: real QMP input, FAT32 mutations and Ring 3 descriptors" if not persisted else "PASS: fresh OVMF boot reads persisted files and deletion state")
 
-def boot(build,ram,test,fault=0):
+def persistent_disk(template):
+    # Only a dedicated regular disk-image file. Never open a physical host disk.
+    directory=Path("data")
+    if directory.is_symlink():raise SystemExit("Refusing symlink data directory")
+    directory.mkdir(exist_ok=True)
+    path=directory/"snarOS-disk.img"
+    if path.is_symlink():raise SystemExit("Refusing symlink data disk")
+    if not path.exists():
+        with template.open("rb") as src,path.open("xb") as dst:
+            shutil.copyfileobj(src,dst,1024*1024)
+            dst.flush();os.fsync(dst.fileno())
+    if not path.is_file() or path.stat().st_size!=template.stat().st_size:raise SystemExit("Unexpected persistent disk size/type; preserve or back it up before replacing.")
+    with path.open("rb") as f:
+        f.seek(512+56)
+        if f.read(16)!=bytes.fromhex("1142c48fab6cf346b1050f30d9200100"):raise SystemExit("Not a snarOS dedicated data image.")
+    print("Persistent data disk:",path.resolve(),flush=True)
+    resolved=path.resolve()
+    if "," in str(resolved):raise SystemExit("Comma in disk path not supported")
+    return resolved
+
+def boot(build,ram,test,fault=0,data_override=None,persisted=False):
     code,template=firmware()
     image=(build/"snarOS-uefi.img").resolve()
     if not image.is_file():raise SystemExit("Missing UEFI disk image.")
@@ -187,8 +235,9 @@ def boot(build,ram,test,fault=0):
         if not fault:
             data=(build/"snarOS-data.img").resolve()
             if not data.is_file():raise SystemExit("Missing FAT32 data image.")
-            data_copy=tmp/"snarOS-data.img";shutil.copyfile(data,data_copy)
-            cmd+=["-drive",f"if=none,id=snardata,format=raw,readonly=on,file={data_copy}",
+            data_copy=data_override if test else persistent_disk(data)
+            if data_copy is None:raise RuntimeError("Regression requires an isolated writable copy")
+            cmd+=["-drive",f"if=none,id=snardata,format=raw,cache=writeback,file={data_copy}",
                   "-device","virtio-blk-pci,disable-legacy=on,drive=snardata"]
         if not test:
             print("Serial log (copied on exit):",log,flush=True)
@@ -219,7 +268,7 @@ def boot(build,ram,test,fault=0):
                     if MARKERS[-1] in content:
                         if fault:raise RuntimeError("Expected fatal exception, got normal boot")
                         conventional,managed=check_normal(content)
-                        shell_smoke(qmp,temporary_log,proc)
+                        shell_smoke(qmp,temporary_log,proc,persisted)
                         print(f"PASS: OVMF boot {ram}; conventional frames {conventional}, managed frames {managed}")
                         return conventional,managed
                     if proc.poll() is not None:raise RuntimeError(f"QEMU exited with {proc.returncode}")
@@ -247,7 +296,11 @@ def main():
     if a.fault:
         boot(a.build,"128M",True,a.fault)
     elif a.test:
-        low=boot(a.build,"128M",True);high=boot(a.build,"512M",True)
+        with tempfile.TemporaryDirectory(prefix="snaros-persist-") as tmp:
+            data=Path(tmp)/"snarOS-data.img"
+            shutil.copyfile(a.build/"snarOS-data.img",data)
+            low=boot(a.build,"128M",True,data_override=data)
+            high=boot(a.build,"512M",True,data_override=data,persisted=True)
         check_growth(low,high)
         print("PHASE 18 UEFI REGRESSION PASS")
         print("PHASE 19 NORMAL CPU BOOT PASS")

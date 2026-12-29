@@ -139,7 +139,7 @@ static int reap(unsigned id)
 {
     uint64_t f=irq64_save();
     if(id<2||id>=TASK64_MAX||id==current||tasks[id].state!=TASK64_DONE){irq64_restore(f);return 0;}
-    if(tasks[id].user.root)user64_space_destroy(&tasks[id].user);
+    if(tasks[id].user.root){fd64_reap(id);user64_space_destroy(&tasks[id].user);}
     if(!vmm64_task_release(id))halt64();
     tasks[id]=(struct task){0};irq64_restore(f);return 1;
 }

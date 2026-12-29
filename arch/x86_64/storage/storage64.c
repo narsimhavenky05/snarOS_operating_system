@@ -6,6 +6,7 @@
 static struct block64 disk;
 static struct pci64_device chosen;
 static unsigned pci_count,modern_count,available;
+static char cwd[VFS64_PATH_LIMIT+1]="/";
 static __attribute__((used)) int find_device(void *ctx,const struct pci64_device *d)
 {
     (void)ctx;
@@ -38,7 +39,7 @@ static int launch_path(const char *path,uint64_t *status)
     console64_write("Process exit: ");console64_number(result.value);console64_char('\n');
     *status=result.value;return 1;
 }
-int storage64_run(const char *path){uint64_t status;return launch_path(path,&status);}
+int storage64_run(const char *path){uint64_t status;char full[VFS64_PATH_LIMIT+1];return vfs64_resolve(cwd,path,full)&&launch_path(full,&status);}
 int storage64_boot(void)
 {
     pci64_read_fn read;pci64_visit_fn visit;
@@ -70,12 +71,14 @@ int storage64_boot(void)
     serial64_write("SNAROS P40 FAT32 CHAIN OK\n");
     uint64_t status;if(!launch_path("/bin/hello.elf",&status)||status!=42)return 0;
     serial64_write("SNAROS P40 DISK ELF EXEC OK\n");
+    if(vfs64_partition())serial64_write("SNAROS P41 PARTITION OK\n");
+    if(vfs64_writable())serial64_write("SNAROS P42 WRITABLE BLOCK READY\nSNAROS P43 FAT32 MUTATION READY\n");
     return 1;
 }
 void storage64_info(void)
 {
     console64_write("PCI devices: ");console64_number(pci_count);console64_char('\n');
-    if(available){console64_write("VirtIO read-only sectors: ");console64_number(disk.sectors);console64_write("\nFAT32 mounted at /\n");}
+    if(available){console64_write(vfs64_writable()?"VirtIO writable sectors: ":"VirtIO read-only sectors: ");console64_number(disk.sectors);console64_write("\nFAT32 mounted at /\n");}
     else console64_write("No supported data volume.\n");
 }
 static __attribute__((used)) int print_node(void *ctx,const struct vfs64_node *n)
@@ -87,19 +90,23 @@ static __attribute__((used)) int print_node(void *ctx,const struct vfs64_node *n
 void storage64_ls(const char *path)
 {
     vfs64_visit_fn fn;__asm__ volatile("leaq print_node(%%rip),%0":"=r"(fn));
-    if(!vfs64_list(*path?path:"/",fn,0))console64_write("Cannot list path.\n");
+    char full[VFS64_PATH_LIMIT+1];
+    if(!vfs64_resolve(cwd,path,full)||!vfs64_list(full,fn,0))console64_write("Cannot list path.\n");
 }
 void storage64_stat(const char *path)
 {
     struct vfs64_node n;
-    if(!vfs64_lookup(path,&n)){console64_write("Path not found.\n");return;}
+    char full[VFS64_PATH_LIMIT+1];
+    if(!vfs64_resolve(cwd,path,full)||!vfs64_lookup(full,&n)){console64_write("Path not found.\n");return;}
     console64_write(n.name);console64_write(n.directory?" directory\n":" file, ");
     if(!n.directory){console64_number(n.size);console64_write(" bytes\n");}
 }
 void storage64_cat(const char *path)
 {
     struct vfs64_node n;
-    if(!vfs64_lookup(path,&n)||n.directory||n.size>4096){console64_write("Cannot read text (max 4096 bytes).\n");return;}
+    char full[VFS64_PATH_LIMIT+1];
+    if(!vfs64_resolve(cwd,path,full)||!vfs64_lookup(full,&n)){console64_write("Path not found.\n");return;}
+    if(n.directory||n.size>4096){console64_write("Cannot read text (max 4096 bytes).\n");return;}
     uint8_t *p=kmalloc(n.size?n.size:1);if(!p){console64_write("Out of memory.\n");return;}
     if(!vfs64_read(&n,p,n.size))console64_write("Read failed.\n");
     else{
@@ -107,4 +114,50 @@ void storage64_cat(const char *path)
         if(n.size&&p[n.size-1]!='\n')console64_char('\n');
     }
     kfree(p);
+}
+
+void storage64_pwd(void){console64_write(cwd);console64_char('\n');}
+void storage64_cd(const char *p)
+{
+    char full[VFS64_PATH_LIMIT+1];struct vfs64_node n;
+    if(!vfs64_resolve(cwd,*p?p:"/",full)||!vfs64_lookup(full,&n)||!n.directory){console64_write("Not a directory.\n");return;}
+    for(unsigned i=0;;i++){cwd[i]=full[i];if(!full[i])break;}
+    storage64_pwd();
+}
+static unsigned length(const char *p){unsigned n=0;while(p[n])n++;return n;}
+void storage64_mutate(const char *cmd,char *arg)
+{
+    char *text=arg;
+    while(*text&&*text!=' ')text++;
+    if(*text)*text++=0;
+    while(*text==' ')text++;
+    char full[VFS64_PATH_LIMIT+1];
+    if(!*arg||!vfs64_resolve(cwd,arg,full)||!full[1]){console64_write("Invalid path.\n");return;}
+    if(!vfs64_writable()){console64_write("Data volume is read-only.\n");return;}
+    int ok=0;
+    if(same(cmd,"mkdir"))ok=!*text&&vfs64_mkdir(full);
+    else if(same(cmd,"rmdir")){
+        unsigned n=0;while(full[n]&&full[n]==cwd[n])n++;
+        if(!full[n]&&(!cwd[n]||cwd[n]=='/')){console64_write("Cannot remove working directory.\n");return;}
+        ok=!*text&&vfs64_remove(full,1);
+    }else if(same(cmd,"rm"))ok=!*text&&vfs64_remove(full,0);
+    else if(same(cmd,"touch")){
+        struct vfs64_node node;
+        if(!*text)ok=vfs64_lookup(full,&node)?!node.directory:vfs64_write(full,0,0);
+    }else if(same(cmd,"write"))ok=vfs64_write(full,text,length(text));
+    else if(same(cmd,"append")){
+        struct vfs64_node node;unsigned size=0,n=length(text);
+        int exists=vfs64_lookup(full,&node);
+        if(exists&&(node.directory||node.size>VFS64_FILE_LIMIT-n)){console64_write("Cannot append.\n");return;}
+        if(exists)size=node.size;
+        uint8_t *buf=kmalloc(size+n?size+n:1);
+        if(buf){
+            if(!exists||vfs64_read(&node,buf,size)){
+                for(unsigned i=0;i<n;i++)buf[size+i]=(uint8_t)text[i];
+                ok=vfs64_write(full,buf,size+n);
+            }
+            kfree(buf);
+        }
+    }
+    console64_write(ok?"Saved.\n":"Filesystem operation failed.\n");
 }

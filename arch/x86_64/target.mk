@@ -32,8 +32,15 @@ DATA_IMAGE := $(BUILD)/snarOS-data.img
 all: image
 binaries: $(EFI)
 image: $(IMAGE) $(DATA_IMAGE)
-$(DATA_IMAGE): $(BUILD)/user/hello.elf scripts/phase36-40-image.py
-	python3 scripts/phase36-40-image.py $@ $(BUILD)/user/hello.elf
+$(BUILD)/snarOS-data-raw.img: $(BUILD)/user/hello.elf $(BUILD)/user/fstest.elf scripts/phase36-40-image.py
+	python3 scripts/phase36-40-image.py $@ $(BUILD)/user/hello.elf $(BUILD)/user/fstest.elf
+$(DATA_IMAGE): $(BUILD)/snarOS-data-raw.img scripts/phase41-45-image.py
+	python3 scripts/phase41-45-image.py $< $@
+$(BUILD)/user/fstest.o: user/fstest.S
+	mkdir -p $(@D)
+	$(CC64) -m64 -c $< -o $@
+$(BUILD)/user/fstest.elf: $(BUILD)/user/fstest.o user/linker.ld
+	$(LD64) -m elf_x86_64 -nostdlib -static -z max-page-size=4096 -T user/linker.ld -o $@ $<
 $(BUILD)/.cpu-test-$(CPU_TEST):
 	mkdir -p $(@D)
 	rm -f $(BUILD)/.cpu-test-*
@@ -73,6 +80,7 @@ audit: binaries
 	python3 scripts/phase24-30-audit.py $(BUILD)
 	python3 scripts/phase31-35-audit.py $(BUILD)
 	python3 scripts/phase36-40-audit.py $(BUILD)
+	python3 scripts/phase41-45-audit.py $(BUILD)
 host-test: binaries $(DATA_IMAGE)
 	bash scripts/phase18-host-test.sh $(BUILD)
 	bash scripts/phase19-host-test.sh $(BUILD)
@@ -82,6 +90,7 @@ host-test: binaries $(DATA_IMAGE)
 	bash scripts/phase24-30-host-test.sh $(BUILD)
 	bash scripts/phase31-35-host-test.sh $(BUILD)
 	bash scripts/phase36-40-host-test.sh $(BUILD)
+	bash scripts/phase41-45-host-test.sh $(BUILD)
 regression: all audit host-test
 	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)
@@ -105,6 +114,7 @@ regression: all audit host-test
 	@echo "PHASE 30 KERNEL SHELL REGRESSION PASS"
 	@echo "PHASE 31-35 USER PROCESS REGRESSION PASS"
 	@echo "PHASE 36-40 STORAGE REGRESSION PASS"
+	@echo "PHASE 41-45 WRITABLE STORAGE REGRESSION PASS"
 run: all
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --run $(BUILD) --ram $(RAM)
 info: all

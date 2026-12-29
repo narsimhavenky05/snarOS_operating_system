@@ -29,7 +29,7 @@ static void fat_tests(const char *image,const char *elf_path)
 {
     size_t bytes,elf_len;uint8_t *data=read_file(image,&bytes),*elf=read_file(elf_path,&elf_len);
     struct disk_mock mock={data,bytes/512,0,UINT64_MAX};
-    struct block64 disk={mock.sectors,read_mock,&mock};struct fat64 f;
+    struct block64 disk={.sectors=mock.sectors,.read=read_mock,.context=&mock};struct fat64 f;
     uint8_t tmp[1024];
     assert(!block64_read(&disk,0,0,tmp)&&!block64_read(&disk,disk.sectors,1,tmp)&&
            !block64_read(&disk,UINT64_MAX,2,tmp)&&!block64_read(&disk,0,129,tmp)&&!mock.reads);

@@ -9,7 +9,7 @@ struct virtio64 {
     struct pci64_addr addr;
     volatile uint8_t *common,*notify,*config,*dma;
     uint64_t physical,sectors;
-    unsigned ready,busy;
+    unsigned ready,busy,writable;
     uint16_t sequence;
 };
 static struct virtio64 dev;
@@ -34,22 +34,22 @@ static int stop(struct virtio64 *v)
     (void)pci64_enable_memory_master(v->addr,0);
     return 0;
 }
-static __attribute__((used)) int read_sector(void *ctx,uint64_t sector,void *dst)
+static int request(void *ctx,uint64_t sector,unsigned op,const void *src,void *dst)
 {
     struct virtio64 *v=ctx;
-    if(!v||!v->ready||v->busy||sector>=v->sectors||!dst||!vmm64_on_kernel_root())return 0;
+    if(!v||!v->ready||v->busy||(op!=VQ64_FLUSH&&sector>=v->sectors)||(op!=VQ64_IN&&!v->writable)||(op==VQ64_IN&&!dst)||!vmm64_on_kernel_root())return 0;
     v->busy=1;
     uint16_t prev=v->sequence;
-    if(!vq64_submit(v->dma,v->physical,prev,sector)){v->busy=0;return stop(v);}
+    if(!vq64_submit_op(v->dma,v->physical,prev,sector,op,src)){v->busy=0;return stop(v);}
     vq64_w16(v->notify,0,0);
     int result=0;
     for(unsigned i=0;i<SPINS;i++){
-        result=vq64_finish(v->dma,prev,dst);
+        result=vq64_finish_op(v->dma,prev,op,dst);
         if(result)break;
         __asm__ volatile("pause":::"memory");
     }
     if(result!=1){
-        serial64_write("SNAROS P38 READ FAILURE lba=0x");serial64_hex(sector);
+        serial64_write("SNAROS P42 BLOCK FAILURE lba=0x");serial64_hex(sector);
         serial64_write(" used=0x");serial64_hex(vq64_r16(v->dma,VQ_USED+2));
         serial64_write(" expected=0x");serial64_hex((uint16_t)(prev+1));
         serial64_write(" status=0x");serial64_hex(v->dma[VQ_STATUS]);serial64_write("\n");
@@ -57,6 +57,9 @@ static __attribute__((used)) int read_sector(void *ctx,uint64_t sector,void *dst
     }
     v->sequence=(uint16_t)(prev+1);v->busy=0;return 1;
 }
+static __attribute__((used)) int read_sector(void *c,uint64_t s,void *p){return request(c,s,VQ64_IN,0,p);}
+static __attribute__((used)) int write_sector(void *c,uint64_t s,const void *p){return request(c,s,VQ64_OUT,p,0);}
+static __attribute__((used)) int flush_disk(void *c){return request(c,0,VQ64_FLUSH,0,0);}
 int virtio64_init(const struct pci64_device *d,struct block64 *out)
 {
     if(!d||!out||dev.physical||dev.common||!vmm64_on_kernel_root())return 0;
@@ -78,8 +81,9 @@ int virtio64_init(const struct pci64_device *d,struct block64 *out)
     c[20]=3; /* ACKNOWLEDGE | DRIVER */
     vq64_w32(c,0,0);uint32_t lo=vq64_r32(c,4);
     vq64_w32(c,0,1);uint32_t hi=vq64_r32(c,4);
-    if(!(lo&(1u<<5))||!(hi&1))goto fail; /* require RO and VERSION_1 */
-    vq64_w32(c,8,0);vq64_w32(c,12,1u<<5);
+    if(!(hi&1))goto fail;
+    dev.writable=!(lo&(1u<<5))&&!!(lo&(1u<<9)); /* require FLUSH for writes */
+    vq64_w32(c,8,0);vq64_w32(c,12,lo&((1u<<5)|(1u<<9)));
     vq64_w32(c,8,1);vq64_w32(c,12,1);
     c[20]=11;vq64_barrier();
     if(!(c[20]&8)||!vq64_r16(c,18))goto fail;
@@ -110,10 +114,15 @@ int virtio64_init(const struct pci64_device *d,struct block64 *out)
         vq64_barrier();if(generation==c[21]){dev.sectors=sectors;break;}
     }
     if(!dev.sectors)goto fail;
-    dev.ready=1;*out=(struct block64){dev.sectors,0,&dev};
+    dev.ready=1;*out=(struct block64){.sectors=dev.sectors,.context=&dev};
     /* Form runtime pointer explicitly; the kernel ELF has no relocator. */
     block64_read_fn fn;__asm__ volatile("leaq read_sector(%%rip),%0":"=r"(fn));
     out->read=fn;
+    if(dev.writable){
+        block64_write_fn write;block64_flush_fn flush;
+        __asm__ volatile("leaq write_sector(%%rip),%0; leaq flush_disk(%%rip),%1":"=r"(write),"=r"(flush));
+        out->write=write;out->flush=flush;
+    }
     irq64_restore(flags);return 1;
 fail:
     serial64_write("SNAROS P38 INIT FAILURE stage=0x");serial64_hex(stage);serial64_write("\n");

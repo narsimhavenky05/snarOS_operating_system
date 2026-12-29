@@ -12,7 +12,7 @@ static void execute(char *line)
     while(*arg==' ')arg++;
     if(!*line)return;
     serial64_write("SNAROS P30 CMD ");serial64_write(line);serial64_write("\n");
-    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat stat\n");
+    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat stat cd pwd mkdir rmdir touch write append rm\n");
     else if(equal(line,"mem")){
         struct pmm64_stats s;uint64_t f=irq64_save();int ok=pmm64_stats(pmm64_boot_state(),&s);irq64_restore(f);
         if(ok){console64_write("Free frames: ");console64_number(s.free_frames);console64_write("\nAllocated frames: ");console64_number(s.allocated_frames);console64_write("\n");}
@@ -23,12 +23,15 @@ static void execute(char *line)
         for(unsigned i=0;i<TASK64_MAX;i++)if(t[i].state){console64_number(i);console64_char(' ');console64_number(t[i].state);console64_char(' ');console64_number(t[i].runs);console64_char('\n');}
     }else if(equal(line,"echo")){console64_write(arg);console64_char('\n');}
     else if(equal(line,"clear"))console64_clear();
-    else if(equal(line,"run")){if(equal(arg,"hello")){if(!user64_run_hello())console64_write("Process failed.\n");}else if(*arg=='/'){if(!storage64_run(arg))console64_write("Program failed.\n");}else console64_write("Usage: run hello | run /bin/hello.elf\n");}
+    else if(equal(line,"run")){if(equal(arg,"hello")){if(!user64_run_hello())console64_write("Process failed.\n");}else if(*arg){if(!storage64_run(arg))console64_write("Program failed.\n");}else console64_write("Usage: run hello | run /bin/hello.elf\n");}
     else if(equal(line,"disk"))storage64_info();
     else if(equal(line,"ls"))storage64_ls(arg);
     else if(equal(line,"cat"))storage64_cat(arg);
     else if(equal(line,"stat"))storage64_stat(arg);
-    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 40\n");
+    else if(equal(line,"cd"))storage64_cd(arg);
+    else if(equal(line,"pwd"))storage64_pwd();
+    else if(equal(line,"mkdir")||equal(line,"rmdir")||equal(line,"touch")||equal(line,"write")||equal(line,"append")||equal(line,"rm"))storage64_mutate(line,arg);
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 45\n");
     else console64_write("Unknown command. Try help.\n");
 }
 void shell64_run(void)

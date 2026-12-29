@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+build=$1
+mkdir -p "$build/host"
+"${HOST_CC:-gcc}" -std=gnu11 -Wall -Wextra -Werror -O2 -fsanitize=undefined -fno-sanitize-recover=all -Iarch/x86_64/include tests/phase41-45/test_write.c arch/x86_64/storage/{block64,partition64,virtqueue64,fat64,vfs64}.c arch/x86_64/platform/{fd64,user64_elf}.c -o "$build/host/test-write64"
+"$build/host/test-write64" "$build/snarOS-data.img" "$build/user/fstest.elf"
+python3 tests/phase41-45/test_runner.py
