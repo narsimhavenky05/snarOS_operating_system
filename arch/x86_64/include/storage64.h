@@ -1,0 +1,39 @@
+#ifndef STORAGE64_H
+#define STORAGE64_H
+#include <stdint.h>
+#include <stddef.h>
+#define BLOCK64_SECTOR 512u
+#define VFS64_FILE_LIMIT (64u*1024u)
+#define VFS64_PATH_LIMIT 120u
+#define FAT64_DIR_LIMIT 128u
+struct pci64_addr {uint8_t bus,device,function;};
+struct pci64_device {struct pci64_addr addr;uint16_t vendor,device;uint8_t class_code,subclass,prog_if,header;};
+struct pci64_cap {uint64_t physical;uint32_t length,notify_multiplier;};
+typedef uint32_t (*pci64_read_fn)(void *,struct pci64_addr,unsigned);
+typedef int (*pci64_visit_fn)(void *,const struct pci64_device *);
+uint32_t pci64_config_read(void *,struct pci64_addr,unsigned);
+int pci64_scan(pci64_read_fn,void *,pci64_visit_fn,void *,unsigned *);
+int pci64_virtio_caps(pci64_read_fn,void *,struct pci64_addr,struct pci64_cap caps[5]);
+int pci64_enable_memory_master(struct pci64_addr,int enable);
+typedef int (*block64_read_fn)(void *,uint64_t,void *);
+struct block64 {uint64_t sectors;block64_read_fn read;void *context;};
+int block64_read(const struct block64 *,uint64_t lba,unsigned count,void *);
+int virtio64_init(const struct pci64_device *,struct block64 *);
+struct fat64 {const struct block64 *disk;uint64_t first,total,fat,data;uint32_t clusters,fat_sectors,root,spc;};
+struct vfs64_node {char name[13];uint32_t cluster,size;uint8_t directory;};
+typedef int (*vfs64_visit_fn)(void *,const struct vfs64_node *);
+int fat64_mount(struct fat64 *,const struct block64 *,uint64_t first,uint64_t count);
+int fat64_lookup(const struct fat64 *,const char *,struct vfs64_node *);
+int fat64_list(const struct fat64 *,const struct vfs64_node *,vfs64_visit_fn,void *);
+int fat64_read_file(const struct fat64 *,const struct vfs64_node *,void *,size_t);
+int vfs64_mount(const struct block64 *);
+int vfs64_lookup(const char *,struct vfs64_node *);
+int vfs64_list(const char *,vfs64_visit_fn,void *);
+int vfs64_read(const struct vfs64_node *,void *,size_t);
+int storage64_boot(void);
+void storage64_info(void);
+void storage64_ls(const char *);
+void storage64_cat(const char *);
+void storage64_stat(const char *);
+int storage64_run(const char *);
+#endif

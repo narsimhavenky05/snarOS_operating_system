@@ -48,6 +48,8 @@ MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P24 ISA IRQ1 ROUTE OK","SNAROS P29 PS2 IRQ QUEUE READY",
     "SNAROS P25 TIMER IRQ OK","SNAROS P25 TICKS ","SNAROS P26 GUARDED TASKS OK","SNAROS P27 PREEMPTION OK","SNAROS P27 SWITCHES ","SNAROS P28 SYNC OK","SNAROS P28 BLOCKS ",
     "SNAROS P31 RING3 OK","SNAROS P32 ADDRESS ISOLATION OK","SNAROS P33 SYSCALLS OK","SNAROS P34 ELF64 LOAD OK","SNAROS P35 PROCESS REAP OK",
+    "SNAROS P36 PCI DISCOVERY OK","SNAROS P37 BLOCK DEVICE OK","SNAROS P38 VIRTIO READ OK",
+    "SNAROS P39 VFS DIRECTORY OK","SNAROS P40 FAT32 CHAIN OK","SNAROS P40 DISK ELF EXEC OK",
     "SNAROS P18 GOP OK")+SUCCESS_MARKERS+("SNAROS P30 SHELL READY",)
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
 
@@ -145,18 +147,22 @@ def shell_smoke(sockpath,log,proc):
                     if "return" in response:return response["return"]
             command("qmp_capabilities")
             for sequence,expected in [
-                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version run"]),
+                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version run disk ls cat stat"]),
                 (["e","c","h","o","spc","o","x","backspace","k","ret"],["SNAROS P30 CMD echo","\nok\n"]),
                 (["m","e","m","ret"],["SNAROS P30 CMD mem","Free frames: "]),
                 (["t","i","m","e","ret"],["SNAROS P30 CMD time","Timer ticks: "]),
                 (["p","s","ret"],["SNAROS P30 CMD ps","ID STATE RUNS"]),
-                (["r","u","n","spc","h","e","l","l","o","ret"],["SNAROS P30 CMD run","Hello from Ring 3 snarOS!","Process exit: 42"])]:
+                (["r","u","n","spc","h","e","l","l","o","ret"],["SNAROS P30 CMD run","Hello from Ring 3 snarOS!","Process exit: 42"]),
+                (["d","i","s","k","ret"],["SNAROS P30 CMD disk","FAT32 mounted at /"]),
+                (["l","s","ret"],["SNAROS P30 CMD ls","README.TXT","DOCS/","BIN/"]),
+                (["c","a","t","spc","slash","r","e","a","d","m","e","dot","t","x","t","ret"],["SNAROS P30 CMD cat","snarOS storage online."]),
+                (["r","u","n","spc","slash","b","i","n","slash","h","e","l","l","o","dot","e","l","f","ret"],["SNAROS P30 CMD run","Hello from Ring 3 snarOS!","Process exit: 42"])]:
                 start=len(log.read_text(errors="replace"))
                 for key in sequence:
                     command("human-monitor-command",{"command-line":"sendkey "+key+" 35"})
                     time.sleep(.10)
                 wait_for(expected,start)
-    print("PASS: real QMP keyboard, IRQ1, backspace, shell help/echo/mem/time/ps/run hello")
+    print("PASS: real QMP keyboard, IRQ1, backspace, shell help/echo/mem/time/ps/run hello, FAT32 ls/cat and disk ELF")
 
 def boot(build,ram,test,fault=0):
     code,template=firmware()
@@ -176,8 +182,14 @@ def boot(build,ram,test,fault=0):
              "-drive",f"if=pflash,format=raw,readonly=on,file={code.resolve()}",
              "-drive",f"if=pflash,format=raw,file={var}",
              "-drive",f"if=none,id=snaros,format=raw,readonly=on,file={disk}",
-             "-device","virtio-blk-pci,drive=snaros,bootindex=1",
+             "-device","virtio-blk-pci,disable-legacy=off,drive=snaros,bootindex=1",
              "-serial",f"file:{temporary_log}","-monitor","none"]
+        if not fault:
+            data=(build/"snarOS-data.img").resolve()
+            if not data.is_file():raise SystemExit("Missing FAT32 data image.")
+            data_copy=tmp/"snarOS-data.img";shutil.copyfile(data,data_copy)
+            cmd+=["-drive",f"if=none,id=snardata,format=raw,readonly=on,file={data_copy}",
+                  "-device","virtio-blk-pci,disable-legacy=on,drive=snardata"]
         if not test:
             print("Serial log (copied on exit):",log,flush=True)
             try:return subprocess.call(cmd)

@@ -280,7 +280,7 @@ int vmm64_heap_check(size_t committed)
 int vmm64_map_mmio(uint64_t va,uint64_t physical)
 {
     struct pmm64 *p=pmm64_boot_state();
-    if((va!=VMM64_LAPIC_VA&&va!=VMM64_HPET_VA&&!(va>=VMM64_IOAPIC_VA&&va<VMM64_IOAPIC_VA+8*4096&&!(va&4095)))||
+    if((va!=VMM64_LAPIC_VA&&va!=VMM64_HPET_VA&&!(va>=VMM64_STORAGE_VA&&va<VMM64_STORAGE_VA+VMM64_STORAGE_PAGES*4096&&!(va&4095))&&!(va>=VMM64_IOAPIC_VA&&va<VMM64_IOAPIC_VA+8*4096&&!(va&4095)))||
        !active||!p||(flags64()&512)||!physical||(physical&4095)||
        pmm64_is_managed(p,physical)||mapped(physical)||mapped(va))return 0;
     uint64_t pat=rdmsr(0x277),uc=0;

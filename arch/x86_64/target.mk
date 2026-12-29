@@ -21,16 +21,19 @@ FLAGS64 := -m64 -march=x86-64 -std=gnu11 -ffreestanding -fpie -fvisibility=hidde
     -mgeneral-regs-only -Wall -Wextra -Werror -Os $(INCLUDES) -MMD -MP -DSNAROS_CPU_TEST=$(CPU_TEST)
 ASFLAGS64 := -m64 -fno-ident -fpie -mno-red-zone $(INCLUDES) -MMD -MP
 K64_C := $(A64)/kernel/kernel64.c $(A64)/kernel/boot64_validate.c $(A64)/cpu/cpu64.c $(A64)/cpu/descriptors.c $(A64)/memory/pmm64.c $(A64)/memory/pmm64_boot.c $(A64)/memory/vmm64.c $(A64)/memory/vmm64_boot.c $(A64)/memory/heap64.c $(A64)/memory/heap64_boot.c $(A64)/cpu/apic64.c $(A64)/cpu/apic64_boot.c
-K64_C += $(wildcard $(A64)/platform/*.c)
+K64_C += $(wildcard $(A64)/platform/*.c $(A64)/storage/*.c)
 K64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(K64_C)) $(BUILD)/kernel/entry.o $(BUILD)/cpu/isr.o $(BUILD)/cpu/tables.o $(BUILD)/cpu/probes.o $(BUILD)/memory/vmm64_probes.o $(BUILD)/kernel/user_embed.o
 U64_C := $(A64)/uefi/loader.c $(A64)/uefi/elf64_load.c $(A64)/uefi/exit_boot.c
 U64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(U64_C)) $(BUILD)/uefi/handoff.o $(BUILD)/uefi/embed.o $(BUILD)/kernel/boot64_validate.o
 EFI := $(BUILD)/esp/EFI/BOOT/BOOTX64.EFI
 IMAGE := $(BUILD)/snarOS-uefi.img
+DATA_IMAGE := $(BUILD)/snarOS-data.img
 .PHONY: all binaries image audit host-test regression run info clean rebuild
 all: image
 binaries: $(EFI)
-image: $(IMAGE)
+image: $(IMAGE) $(DATA_IMAGE)
+$(DATA_IMAGE): $(BUILD)/user/hello.elf scripts/phase36-40-image.py
+	python3 scripts/phase36-40-image.py $@ $(BUILD)/user/hello.elf
 $(BUILD)/.cpu-test-$(CPU_TEST):
 	mkdir -p $(@D)
 	rm -f $(BUILD)/.cpu-test-*
@@ -69,7 +72,8 @@ audit: binaries
 	python3 scripts/phase22-23-audit.py $(BUILD)
 	python3 scripts/phase24-30-audit.py $(BUILD)
 	python3 scripts/phase31-35-audit.py $(BUILD)
-host-test: binaries
+	python3 scripts/phase36-40-audit.py $(BUILD)
+host-test: binaries $(DATA_IMAGE)
 	bash scripts/phase18-host-test.sh $(BUILD)
 	bash scripts/phase19-host-test.sh $(BUILD)
 	bash scripts/phase20-host-test.sh $(BUILD)
@@ -77,6 +81,7 @@ host-test: binaries
 	bash scripts/phase22-23-host-test.sh $(BUILD)
 	bash scripts/phase24-30-host-test.sh $(BUILD)
 	bash scripts/phase31-35-host-test.sh $(BUILD)
+	bash scripts/phase36-40-host-test.sh $(BUILD)
 regression: all audit host-test
 	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)
@@ -99,10 +104,11 @@ regression: all audit host-test
 	@echo "PHASE 29 KEYBOARD CONSOLE REGRESSION PASS"
 	@echo "PHASE 30 KERNEL SHELL REGRESSION PASS"
 	@echo "PHASE 31-35 USER PROCESS REGRESSION PASS"
+	@echo "PHASE 36-40 STORAGE REGRESSION PASS"
 run: all
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --run $(BUILD) --ram $(RAM)
 info: all
-	@stat -c '%n : %s bytes' $(BUILD)/kernel64.elf $(EFI) $(IMAGE)
+	@stat -c '%n : %s bytes' $(BUILD)/kernel64.elf $(EFI) $(IMAGE) $(DATA_IMAGE)
 	@$(READELF64) -h $(BUILD)/kernel64.elf | grep -E 'Class:|Machine:|Entry point'
 clean:
 	rm -rf -- $(BUILD)
