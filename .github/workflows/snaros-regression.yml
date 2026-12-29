@@ -22,11 +22,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: snarOS-phase24-30-uefi
+          name: snarOS-phase31-35-uefi
           path: |
             build/x86_64/*.log
             build/x86_64/phase19-fault-*/*.log
             build/x86_64/phase21-fault-*/*.log
+            build/x86_64/user/hello.elf
             build/x86_64/kernel64.elf
             build/x86_64/esp/EFI/BOOT/BOOTX64.EFI
           retention-days: 14

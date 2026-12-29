@@ -8,6 +8,7 @@
 #include "platform64.h"
 #include "task64.h"
 #include "console64.h"
+#include "user64.h"
 #ifndef SNAROS_CPU_TEST
 #define SNAROS_CPU_TEST 0
 #endif
@@ -65,6 +66,7 @@ void kernel64_main(const struct boot64 *b)
     if(!keyboard64_init())fail("P29 KEYBOARD");
     if(!task64_init(b)||!task64_self_test())fail("P26-28 TASK SYNC");
     console64_init(b);
+    if(!user64_self_test())fail("P31-35 USER PROCESS");
     if(b->flags&BOOT64_FRAMEBUFFER)serial64_write("SNAROS P18 GOP OK\n");
     else serial64_write("SNAROS P18 GOP UNAVAILABLE\n");
     serial64_write("PHASE 19 CPU FOUNDATION PASS\n");

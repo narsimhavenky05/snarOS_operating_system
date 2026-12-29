@@ -11,7 +11,7 @@ static void execute(char *line)
     while(*arg==' ')arg++;
     if(!*line)return;
     serial64_write("SNAROS P30 CMD ");serial64_write(line);serial64_write("\n");
-    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version\n");
+    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run\n");
     else if(equal(line,"mem")){
         struct pmm64_stats s;uint64_t f=irq64_save();int ok=pmm64_stats(pmm64_boot_state(),&s);irq64_restore(f);
         if(ok){console64_write("Free frames: ");console64_number(s.free_frames);console64_write("\nAllocated frames: ");console64_number(s.allocated_frames);console64_write("\n");}
@@ -22,7 +22,8 @@ static void execute(char *line)
         for(unsigned i=0;i<TASK64_MAX;i++)if(t[i].state){console64_number(i);console64_char(' ');console64_number(t[i].state);console64_char(' ');console64_number(t[i].runs);console64_char('\n');}
     }else if(equal(line,"echo")){console64_write(arg);console64_char('\n');}
     else if(equal(line,"clear"))console64_clear();
-    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 30\n");
+    else if(equal(line,"run")){if(!equal(arg,"hello"))console64_write("Usage: run hello\n");else if(!user64_run_hello())console64_write("Process failed.\n");}
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 35\n");
     else console64_write("Unknown command. Try help.\n");
 }
 void shell64_run(void)

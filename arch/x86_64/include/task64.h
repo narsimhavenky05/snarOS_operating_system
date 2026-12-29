@@ -1,6 +1,7 @@
 #ifndef TASK64_H
 #define TASK64_H
 #include "cpu64.h"
+#include "user64.h"
 #define TASK64_MAX 8u
 enum task64_state {TASK64_UNUSED,TASK64_READY,TASK64_RUNNING,TASK64_SLEEP,TASK64_BLOCKED,TASK64_DONE};
 struct task64_info { unsigned state;uint64_t runs; };
@@ -22,4 +23,8 @@ void sem64_wait(struct sem64 *);
 int sem64_signal(struct sem64 *);
 int mutex64_lock(struct mutex64 *);
 int mutex64_unlock(struct mutex64 *);
+int task64_create_user(const void *,size_t,uint64_t mode,uint64_t probe);
+int task64_wait_user(unsigned,struct user64_result *);
+const struct user64_space *task64_user_space(unsigned);
+struct cpu64_frame *task64_user_finish(struct cpu64_frame *,uint64_t,uint64_t,uint64_t);
 #endif

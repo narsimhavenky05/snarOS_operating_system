@@ -47,6 +47,7 @@ MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P24 ACPI MADT IOAPIC OK","SNAROS P25 HPET CALIBRATION OK",
     "SNAROS P24 ISA IRQ1 ROUTE OK","SNAROS P29 PS2 IRQ QUEUE READY",
     "SNAROS P25 TIMER IRQ OK","SNAROS P25 TICKS ","SNAROS P26 GUARDED TASKS OK","SNAROS P27 PREEMPTION OK","SNAROS P27 SWITCHES ","SNAROS P28 SYNC OK","SNAROS P28 BLOCKS ",
+    "SNAROS P31 RING3 OK","SNAROS P32 ADDRESS ISOLATION OK","SNAROS P33 SYSCALLS OK","SNAROS P34 ELF64 LOAD OK","SNAROS P35 PROCESS REAP OK",
     "SNAROS P18 GOP OK")+SUCCESS_MARKERS+("SNAROS P30 SHELL READY",)
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
 
@@ -117,13 +118,13 @@ def check_growth(low,high):
 
 def shell_smoke(sockpath,log,proc):
     # One key at a time: QEMU injects actual PS/2 make/release events.
-    def wait_for(markers):
+    def wait_for(markers,start):
         deadline=time.monotonic()+15
         while time.monotonic()<deadline:
             content=log.read_text(errors="replace")
             if "SNAROS P19 PANIC" in content or "SNAROS P18 FAIL" in content or proc.poll() is not None:
                 raise RuntimeError("Guest failed during shell test")
-            if all(m in content for m in markers):return
+            if all(m in content[start:] for m in markers):return
             time.sleep(.1)
         raise RuntimeError("Shell did not process real keyboard input: "+str(markers))
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
@@ -144,16 +145,18 @@ def shell_smoke(sockpath,log,proc):
                     if "return" in response:return response["return"]
             command("qmp_capabilities")
             for sequence,expected in [
-                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version"]),
+                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version run"]),
                 (["e","c","h","o","spc","o","x","backspace","k","ret"],["SNAROS P30 CMD echo","\nok\n"]),
                 (["m","e","m","ret"],["SNAROS P30 CMD mem","Free frames: "]),
                 (["t","i","m","e","ret"],["SNAROS P30 CMD time","Timer ticks: "]),
-                (["p","s","ret"],["SNAROS P30 CMD ps","ID STATE RUNS"])]:
+                (["p","s","ret"],["SNAROS P30 CMD ps","ID STATE RUNS"]),
+                (["r","u","n","spc","h","e","l","l","o","ret"],["SNAROS P30 CMD run","Hello from Ring 3 snarOS!","Process exit: 42"])]:
+                start=len(log.read_text(errors="replace"))
                 for key in sequence:
                     command("human-monitor-command",{"command-line":"sendkey "+key+" 35"})
                     time.sleep(.10)
-                wait_for(expected)
-    print("PASS: real QMP keyboard, IRQ1, backspace, shell help/echo/mem/time/ps")
+                wait_for(expected,start)
+    print("PASS: real QMP keyboard, IRQ1, backspace, shell help/echo/mem/time/ps/run hello")
 
 def boot(build,ram,test,fault=0):
     code,template=firmware()

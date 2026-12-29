@@ -58,13 +58,13 @@ static int mapped(uint64_t va)
 }
 static int map_live(uint64_t va,uint64_t pa,uint64_t flags)
 {
-    if(!active||!vmm64_map(&kernel_vmm,va,pa,VMM64_PAGE,flags))return 0;
+    if(!vmm64_on_kernel_root()||!vmm64_map(&kernel_vmm,va,pa,VMM64_PAGE,flags))return 0;
     invalidate(va);return 1;
 }
 static int unmap_live(uint64_t va,uint64_t expected)
 {
     uint64_t pa;
-    if(!active||!vmm64_unmap(&kernel_vmm,va,&pa))return 0;
+    if(!vmm64_on_kernel_root()||!vmm64_unmap(&kernel_vmm,va,&pa))return 0;
     /* Full local flush also invalidates paging-structure caches before reuse. */
     reload();return pa==expected;
 }
@@ -323,4 +323,23 @@ int vmm64_task_release(unsigned slot)
         task_frames[slot][j]=0;
     }
     return !mapped(base)&&!mapped(base+4096);
+}
+
+/* Process roots share supervisor subtrees; only slot 1 is private.
+   Scheduler calls under IF=0, before IRETQ. No PCID/global entries. */
+int vmm64_on_kernel_root(void){return active&&cr3()==kernel_vmm.physical;}
+int vmm64_user_root_sync(uint64_t root)
+{
+    if(!active||(flags64()&512)||!pmm64_is_allocated(pmm64_boot_state(),root)||kernel_vmm.pool[1])return 0;
+    for(unsigned i=0;i<512;i++)if(kernel_vmm.pool[i]&4)return 0;
+    uint64_t *dst=(void *)(uintptr_t)root;
+    for(unsigned i=0;i<512;i++)if(i!=1)dst[i]=kernel_vmm.pool[i];
+    return 1;
+}
+void vmm64_select_root(uint64_t root)
+{
+    if(!active||(flags64()&512))halt64();
+    if(root){if(!vmm64_user_root_sync(root))halt64();}
+    else root=kernel_vmm.physical;
+    if(cr3()!=root)__asm__ volatile("mov %0,%%cr3"::"r"(root):"memory");
 }

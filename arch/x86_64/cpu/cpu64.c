@@ -5,6 +5,7 @@
 #include "platform64.h"
 #include "task64.h"
 #include "console64.h"
+#include "user64.h"
 
 /* Bootstrap CPU only. Firmware paging remains active; these objects live in
    the loader-reserved kernel image, not in UEFI pool allocations. */
@@ -84,11 +85,14 @@ int cpu64_initialize(const struct boot64 *b)
         tss.ist[i]=(uintptr_t)ist_stacks[i]+CPU64_IST_BYTES;
     struct cpu64_tss_descriptor td=cpu64_encode_tss((uintptr_t)&tss);
     gdt[3]=td.low;gdt[4]=td.high;
+    gdt[5]=UINT64_C(0x00cff3000000ffff);
+    gdt[6]=UINT64_C(0x00affb000000ffff);
     for(unsigned i=0;i<CPU64_IDT_COUNT;i++){
         uint64_t address=isr_address(i);
         if(!cpu64_address_canonical48(address)||
            !kernel_contains(b,(const void *)(uintptr_t)address,1))return 0;
         idt[i]=cpu64_encode_gate(address,cpu64_vector_ist(i));
+        if(i==CPU64_SYSCALL_VECTOR)idt[i].attributes=0xee;
     }
     struct cpu64_table_ptr gdtr={sizeof gdt-1,(uintptr_t)gdt};
     struct cpu64_table_ptr idtr={sizeof idt-1,(uintptr_t)idt};
@@ -104,7 +108,7 @@ int cpu64_initialize(const struct boot64 *b)
     if(idtr_read.limit!=idtr.limit||idtr_read.base!=idtr.base)return 0;
     for(unsigned i=0;i<CPU64_IDT_COUNT;i++)
         if(cpu64_gate_address(&idt[i])!=isr_address(i)||
-           idt[i].selector!=CPU64_CODE_SELECTOR||idt[i].attributes!=0x8e||
+           idt[i].selector!=CPU64_CODE_SELECTOR||idt[i].attributes!=(i==CPU64_SYSCALL_VECTOR?0xee:0x8e)||
            idt[i].ist!=cpu64_vector_ist(i)||idt[i].reserved)return 0;
     serial64_write("SNAROS P19 IDT OK\n");
     return 1;
@@ -149,11 +153,36 @@ struct cpu64_frame *cpu64_dispatch(struct cpu64_frame *f)
         completed=want;armed=0;return f;
     }
     if(f->vector==14&&vmm64_handle_fault(f))return f;
-    if(!f->error&&f->cs==8&&f->ss==16&&task64_frame_valid(f)){
-        if(f->vector==IRQ64_TIMER){timer64_irq();if(!apic64_external_eoi(IRQ64_TIMER))panic(f);return task64_schedule(f,1);}
-        if(f->vector==IRQ64_KEYBOARD){keyboard64_irq();if(!apic64_external_eoi(IRQ64_KEYBOARD))panic(f);return f;}
-        if(f->vector==IRQ64_YIELD)return task64_schedule(f,0);
-        if(f->vector==APIC64_SPURIOUS_VECTOR&&apic64_handle_irq(f))return f;
+    if(task64_frame_valid(f)){
+        int user=f->cs==CPU64_USER_CODE_SELECTOR;
+        int bad_return=user&&(!cpu64_address_canonical48(f->rip)||!cpu64_address_canonical48(f->rsp));
+        if(user){
+            /* Do not return with IOPL/NT/VM/AC/TF or other unsupported state. */
+            f->rflags=(f->rflags&UINT64_C(0xcd5))|UINT64_C(0x202);
+            if(f->vector<32&&f->vector!=2&&f->vector!=8&&f->vector!=18)
+                return task64_user_finish(f,2,f->vector,f->error);
+            if(f->vector==CPU64_SYSCALL_VECTOR&&!f->error){
+                if(bad_return)return task64_user_finish(f,2,13,0);
+                return user64_syscall(f);
+            }
+        }
+        if(!f->error){
+            if(f->vector==IRQ64_TIMER){
+                timer64_irq();if(!apic64_external_eoi(IRQ64_TIMER))panic(f);
+                if(bad_return)return task64_user_finish(f,2,13,0);
+                return task64_schedule(f,1);
+            }
+            if(f->vector==IRQ64_KEYBOARD){
+                keyboard64_irq();if(!apic64_external_eoi(IRQ64_KEYBOARD))panic(f);
+                if(bad_return)return task64_user_finish(f,2,13,0);
+                return f;
+            }
+            if(f->vector==IRQ64_YIELD&&!user)return task64_schedule(f,0);
+            if(f->vector==APIC64_SPURIOUS_VECTOR&&apic64_handle_irq(f)){
+                if(bad_return)return task64_user_finish(f,2,13,0);
+                return f;
+            }
+        }
     }
     if(f->vector>=32&&(uint16_t)f->cs==CPU64_CODE_SELECTOR&&(uint16_t)f->ss==CPU64_DATA_SELECTOR&&
        cpu64_range_contains(stack_low,stack_high,(uintptr_t)f,sizeof *f)&&
@@ -178,4 +207,24 @@ void cpu64_run_fatal_test(unsigned variant)
     else if(variant==2)cpu64_fault_de();
     else if(variant==3)cpu64_fault_gp();
     serial64_write("SNAROS P19 FAIL FATAL TEST RETURNED\n");halt64();
+}
+
+void cpu64_set_rsp0(uint64_t top){tss.rsp[0]=top;}
+/* Default deny unsupported entry mechanisms and extended register state.
+   Preserve the existing integer-only kernel task ABI. BSP only. */
+void cpu64_user_prepare(void)
+{
+    uint64_t f,cr0,cr4;uint32_t lo,hi,r[4];
+    __asm__ volatile("pushfq; pop %0; cli":"=r"(f)::"memory");
+    __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(0xc0000080u));
+    lo&=~1u;
+    __asm__ volatile("wrmsr"::"a"(lo),"d"(hi),"c"(0xc0000080u):"memory");
+    cpuid(1,r);
+    if(r[3]&(1u<<11))__asm__ volatile("wrmsr"::"a"(0u),"d"(0u),"c"(0x174u):"memory");
+    __asm__ volatile("mov %%cr0,%0; mov %%cr4,%1":"=r"(cr0),"=r"(cr4));
+    cr0|=8;cr4&=~((UINT64_C(1)<<16)|(UINT64_C(1)<<8));
+    __asm__ volatile("mov %0,%%cr0; mov %1,%%cr4"::"r"(cr0),"r"(cr4):"memory");
+    for(uint32_t n=0xc0000100u;n<=0xc0000102u;n++)
+        __asm__ volatile("wrmsr"::"a"(0u),"d"(0u),"c"(n):"memory");
+    if(f&512)__asm__ volatile("sti":::"memory");
 }

@@ -6,7 +6,7 @@
 #include "cpu64_vectors.h"
 
 #define CPU64_IDT_COUNT 256u
-#define CPU64_GDT_WORDS 5u
+#define CPU64_GDT_WORDS 7u
 #define CPU64_IST_BYTES (16u * 1024u)
 #define CPU64_IST_COUNT 4u
 
@@ -63,4 +63,6 @@ int cpu64_initialize(const struct boot64 *boot);
 int cpu64_self_test(void);
 __attribute__((noreturn)) void cpu64_run_fatal_test(unsigned variant);
 struct cpu64_frame *cpu64_dispatch(struct cpu64_frame *frame);
+void cpu64_user_prepare(void);
+void cpu64_set_rsp0(uint64_t);
 #endif

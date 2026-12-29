@@ -22,7 +22,7 @@ FLAGS64 := -m64 -march=x86-64 -std=gnu11 -ffreestanding -fpie -fvisibility=hidde
 ASFLAGS64 := -m64 -fno-ident -fpie -mno-red-zone $(INCLUDES) -MMD -MP
 K64_C := $(A64)/kernel/kernel64.c $(A64)/kernel/boot64_validate.c $(A64)/cpu/cpu64.c $(A64)/cpu/descriptors.c $(A64)/memory/pmm64.c $(A64)/memory/pmm64_boot.c $(A64)/memory/vmm64.c $(A64)/memory/vmm64_boot.c $(A64)/memory/heap64.c $(A64)/memory/heap64_boot.c $(A64)/cpu/apic64.c $(A64)/cpu/apic64_boot.c
 K64_C += $(wildcard $(A64)/platform/*.c)
-K64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(K64_C)) $(BUILD)/kernel/entry.o $(BUILD)/cpu/isr.o $(BUILD)/cpu/tables.o $(BUILD)/cpu/probes.o $(BUILD)/memory/vmm64_probes.o
+K64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(K64_C)) $(BUILD)/kernel/entry.o $(BUILD)/cpu/isr.o $(BUILD)/cpu/tables.o $(BUILD)/cpu/probes.o $(BUILD)/memory/vmm64_probes.o $(BUILD)/kernel/user_embed.o
 U64_C := $(A64)/uefi/loader.c $(A64)/uefi/elf64_load.c $(A64)/uefi/exit_boot.c
 U64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(U64_C)) $(BUILD)/uefi/handoff.o $(BUILD)/uefi/embed.o $(BUILD)/kernel/boot64_validate.o
 EFI := $(BUILD)/esp/EFI/BOOT/BOOTX64.EFI
@@ -42,6 +42,14 @@ $(BUILD)/%.o: $(A64)/%.c Makefile $(A64)/target.mk
 $(BUILD)/%.o: $(A64)/%.S Makefile $(A64)/target.mk
 	mkdir -p $(@D)
 	$(CC64) $(ASFLAGS64) -c $< -o $@
+$(BUILD)/user/hello.o: user/hello.S
+	mkdir -p $(@D)
+	$(CC64) -m64 -c $< -o $@
+$(BUILD)/user/hello.elf: $(BUILD)/user/hello.o user/linker.ld
+	$(LD64) -m elf_x86_64 -nostdlib -static -z max-page-size=4096 -T user/linker.ld -o $@ $<
+$(BUILD)/kernel/user_embed.o: $(A64)/kernel/user_embed.S $(BUILD)/user/hello.elf
+	mkdir -p $(@D)
+	$(CC64) $(ASFLAGS64) -DUSER_ELF_PATH='"$(abspath $(BUILD)/user/hello.elf)"' -c $< -o $@
 $(BUILD)/kernel64.elf: $(K64_O) $(A64)/kernel/linker64.ld Makefile $(A64)/target.mk
 	$(LD64) -m elf_x86_64 -nostdlib -z noexecstack -z max-page-size=4096 --no-undefined -T $(A64)/kernel/linker64.ld -o $@ $(K64_O)
 $(BUILD)/uefi/embed.o: $(A64)/uefi/embed.S $(BUILD)/kernel64.elf Makefile $(A64)/target.mk
@@ -60,6 +68,7 @@ audit: binaries
 	python3 scripts/phase21-audit.py $(BUILD)
 	python3 scripts/phase22-23-audit.py $(BUILD)
 	python3 scripts/phase24-30-audit.py $(BUILD)
+	python3 scripts/phase31-35-audit.py $(BUILD)
 host-test: binaries
 	bash scripts/phase18-host-test.sh $(BUILD)
 	bash scripts/phase19-host-test.sh $(BUILD)
@@ -67,6 +76,7 @@ host-test: binaries
 	bash scripts/phase21-host-test.sh $(BUILD)
 	bash scripts/phase22-23-host-test.sh $(BUILD)
 	bash scripts/phase24-30-host-test.sh $(BUILD)
+	bash scripts/phase31-35-host-test.sh $(BUILD)
 regression: all audit host-test
 	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)
@@ -88,6 +98,7 @@ regression: all audit host-test
 	@echo "PHASE 28 SYNCHRONIZATION REGRESSION PASS"
 	@echo "PHASE 29 KEYBOARD CONSOLE REGRESSION PASS"
 	@echo "PHASE 30 KERNEL SHELL REGRESSION PASS"
+	@echo "PHASE 31-35 USER PROCESS REGRESSION PASS"
 run: all
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --run $(BUILD) --ram $(RAM)
 info: all

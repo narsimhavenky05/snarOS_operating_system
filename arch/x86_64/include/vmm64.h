@@ -48,4 +48,7 @@ int vmm64_map_lapic(uint64_t physical);
 int vmm64_map_mmio(uint64_t va,uint64_t physical);
 int vmm64_task_stack(unsigned slot,uint64_t *low,uint64_t *high);
 int vmm64_task_release(unsigned slot);
+int vmm64_on_kernel_root(void);
+int vmm64_user_root_sync(uint64_t);
+void vmm64_select_root(uint64_t);
 #endif

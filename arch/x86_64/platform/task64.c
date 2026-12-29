@@ -10,6 +10,9 @@ struct task {
     const void *channel;
     void (*entry)(void);
     volatile unsigned state;
+    struct user64_space user;
+    struct user64_result result;
+    unsigned budget;
 };
 static struct task tasks[TASK64_MAX];
 static unsigned current,ready;
@@ -46,14 +49,18 @@ int task64_init(const struct boot64 *b)
 int task64_frame_valid(const struct cpu64_frame *f)
 {
     const struct task *t=&tasks[current];
-    return ready&&cpu64_range_contains(t->low,t->high,(uintptr_t)f,sizeof *f)&&
-           cpu64_range_contains(t->low,t->high,f->rsp,1);
+    if(!ready||!cpu64_range_contains(t->low,t->high,(uintptr_t)f,sizeof *f))return 0;
+    if(t->user.root)return f->cs==CPU64_USER_CODE_SELECTOR&&f->ss==CPU64_USER_DATA_SELECTOR;
+    return f->cs==8&&f->ss==16&&cpu64_range_contains(t->low,t->high,f->rsp,1);
 }
 struct cpu64_frame *task64_schedule(struct cpu64_frame *f,int timer)
 {
     unsigned old=current;
     if(!task64_frame_valid(f))halt64();
     tasks[old].frame=f;
+    if(tasks[old].user.root&&timer&&tasks[old].state==TASK64_RUNNING&&!--tasks[old].budget){
+        tasks[old].result=(struct user64_result){3,0,0};tasks[old].state=TASK64_DONE;
+    }
     if(tasks[old].state==TASK64_RUNNING)tasks[old].state=TASK64_READY;
     uint64_t now=timer64_ticks();
     for(unsigned i=0;i<TASK64_MAX;i++)
@@ -67,6 +74,8 @@ struct cpu64_frame *task64_schedule(struct cpu64_frame *f,int timer)
     if(tasks[next].state!=TASK64_READY||!tasks[next].frame)halt64();
     current=next;tasks[next].state=TASK64_RUNNING;tasks[next].runs++;
     if(timer&&next!=old)preemptions++;
+    cpu64_set_rsp0(tasks[next].high);
+    vmm64_select_root(tasks[next].user.root);
     return tasks[next].frame;
 }
 void task64_sleep(uint64_t ticks)
@@ -130,6 +139,7 @@ static int reap(unsigned id)
 {
     uint64_t f=irq64_save();
     if(id<2||id>=TASK64_MAX||id==current||tasks[id].state!=TASK64_DONE){irq64_restore(f);return 0;}
+    if(tasks[id].user.root)user64_space_destroy(&tasks[id].user);
     if(!vmm64_task_release(id))halt64();
     tasks[id]=(struct task){0};irq64_restore(f);return 1;
 }
@@ -155,4 +165,40 @@ int task64_self_test(void)
     serial64_write("SNAROS P26 GUARDED TASKS OK\nSNAROS P27 PREEMPTION OK\nSNAROS P27 SWITCHES ");serial64_write("0x");serial64_hex(preemptions);serial64_write("\n");
     serial64_write("SNAROS P28 SYNC OK\nSNAROS P28 BLOCKS ");serial64_write("0x");serial64_hex(blocks);serial64_write("\n");
     return 1;
+}
+
+int task64_create_user(const void *elf,size_t bytes,uint64_t mode,uint64_t probe)
+{
+    uint64_t f=irq64_save(),entry;unsigned i;
+    if(!ready||!vmm64_on_kernel_root()){irq64_restore(f);return 0;}
+    for(i=2;i<TASK64_MAX;i++)if(tasks[i].state==TASK64_UNUSED)break;
+    if(i==TASK64_MAX){irq64_restore(f);return 0;}
+    struct task *t=&tasks[i];
+    if(!vmm64_task_stack(i,&t->low,&t->high)){irq64_restore(f);return 0;}
+    if(!user64_space_load(&t->user,elf,bytes,&entry)){
+        if(!vmm64_task_release(i))halt64();
+        *t=(struct task){0};irq64_restore(f);return 0;
+    }
+    t->frame=(void *)(uintptr_t)(t->high-sizeof(struct cpu64_frame));
+    *t->frame=(struct cpu64_frame){.rip=entry,.cs=CPU64_USER_CODE_SELECTOR,.ss=CPU64_USER_DATA_SELECTOR,
+        .rflags=0x202,.rsp=USER64_TOP-16,.rdi=mode,.rsi=probe};
+    t->budget=200;t->state=TASK64_READY;irq64_restore(f);return (int)i;
+}
+const struct user64_space *task64_user_space(unsigned id)
+{
+    if(id>=TASK64_MAX||!tasks[id].user.root)return 0;
+    return &tasks[id].user;
+}
+struct cpu64_frame *task64_user_finish(struct cpu64_frame *f,uint64_t kind,uint64_t value,uint64_t error)
+{
+    if(!tasks[current].user.root||!task64_frame_valid(f))halt64();
+    tasks[current].result=(struct user64_result){kind,value,error};
+    tasks[current].state=TASK64_DONE;return task64_schedule(f,0);
+}
+int task64_wait_user(unsigned id,struct user64_result *out)
+{
+    if(!out||!vmm64_on_kernel_root()||id<2||id>=TASK64_MAX||id==current||!tasks[id].user.root)return 0;
+    while(tasks[id].state!=TASK64_DONE)task64_sleep(1);
+    uint64_t f=irq64_save();*out=tasks[id].result;
+    int ok=reap(id);irq64_restore(f);return ok;
 }
