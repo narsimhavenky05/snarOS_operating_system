@@ -185,3 +185,14 @@ void console64_number(uint64_t n)
     char digits[20];unsigned i=0;do{digits[i++]=(char)('0'+n%10);n/=10;}while(n);
     while(i)console64_char(digits[--i]);
 }
+
+void console64_move(int delta)
+{
+    if(!cols)return;
+    int pos=(int)(y*cols+x)+delta;
+    if(pos<0||pos>=(int)(rows*cols))return;
+    cursor_hide();
+    x=(unsigned)pos%cols;
+    y=(unsigned)pos/cols;
+    cursor_show();
+}

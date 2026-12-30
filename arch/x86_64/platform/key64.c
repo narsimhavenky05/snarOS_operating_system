@@ -8,7 +8,20 @@ char key64_decode(struct key64 *k,unsigned byte)
     if(byte==0xe1){k->pause_bytes=5;return 0;}
     if(byte==0xe0){k->extended=1;return 0;}
     unsigned code=byte&127,up=byte&128;
-    if(k->extended){k->extended=0;if(!up&&code==0x48)return KEY64_UP;if(!up&&code==0x50)return KEY64_DOWN;if(!up&&code==0x1c)return '\n';if(!up&&code==0x35)return '/';return 0;}
+    if(k->extended){
+        k->extended=0;
+        if(up)return 0;
+        if(code==0x4b)return KEY64_LEFT;
+        if(code==0x4d)return KEY64_RIGHT;
+        if(code==0x47)return KEY64_HOME;
+        if(code==0x4f)return KEY64_END;
+        if(code==0x53)return KEY64_DELETE;
+        if(code==0x48)return KEY64_UP;
+        if(code==0x50)return KEY64_DOWN;
+        if(code==0x1c)return '\n';
+        if(code==0x35)return '/';
+        return 0;
+    }
     if(code==0x2a||code==0x36){unsigned bit=code==0x2a?1:2;if(up)k->shift&=~bit;else k->shift|=bit;return 0;}
     if(code==0x3a){if(!up&&!k->caps_down)k->caps^=1;k->caps_down=!up;return 0;}
     if(code==0x45){if(!up&&!k->num_down)k->num^=1;k->num_down=!up;return 0;}

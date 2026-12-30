@@ -5,16 +5,17 @@
 #include "serial64.h"
 #include "storage64.h"
 #include "shell51.h"
+#include "shell55.h"
 static struct history51 history;
 static int equal(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
-static void execute(char *line)
+void shell55_builtin(char *line)
 {
     char *arg=line;while(*arg&&*arg!=' ')arg++;
     if(*arg)*arg++=0;
     while(*arg==' ')arg++;
     if(!*line)return;
     serial64_write("SNAROS P30 CMD ");serial64_write(line);serial64_write("\n");
-    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat stat cd pwd mkdir rmdir touch write append rm cp mv\n          history tree exit shutdown reboot\n");
+    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat stat cd pwd mkdir rmdir touch write append rm cp mv\n          history tree exit shutdown reboot source\n          Tab completes names. Use ; to chain and > or >> with echo, pwd, cat.\n");
     else if(equal(line,"mem")){
         struct pmm64_stats s;uint64_t f=irq64_save();int ok=pmm64_stats(pmm64_boot_state(),&s);irq64_restore(f);
         if(ok){console64_write("Free frames: ");console64_number(s.free_frames);console64_write("\nAllocated frames: ");console64_number(s.allocated_frames);console64_write("\n");}
@@ -48,12 +49,12 @@ static void execute(char *line)
         __asm__ volatile("outl %0,$0xf4"::"a"(action):"memory");
         console64_write("Use the QEMU make run launcher.\n");
     }
-    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 51\n");
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 55\n");
     else console64_write("Unknown command. Try help.\n");
 }
 void shell64_run(void)
 {
-    char line[128]={0};unsigned n=0;
+    struct edit55 line={0};
     console64_write(SHELL51_WELCOME);
     serial64_write("SNAROS P30 SHELL READY\n");
     console64_write("snarOS> ");
@@ -67,17 +68,16 @@ void shell64_run(void)
         }
         last=timer64_ticks();visible=1;console64_cursor(1);
         if(c=='\n'){
-            console64_char('\n');line[n]=0;
-            history51_add(&history,line);execute(line);n=0;line[0]=0;console64_write("snarOS> ");
+            edit55_end(&line);
+            console64_char('\n');
+            history51_add(&history,line.text);
+            shell55_line(line.text);
+            line.len=line.pos=0;
+            line.text[0]=0;
+            console64_write("snarOS> ");
         }else if(c==KEY64_UP||c==KEY64_DOWN){
-            line[n]=0;
-            const char *item=history51_nav(&history,line,c==KEY64_UP);
-            if(item){
-                while(n){console64_char('\b');n--;}
-                while(item[n]){line[n]=item[n];console64_char(line[n]);n++;}
-                line[n]=0;
-            }
-        }else if(c=='\b'){if(n){n--;console64_char('\b');}}
-        else if(c>=32&&c<=126&&n<sizeof line-1){line[n++]=(char)c;console64_char((char)c);}
+            const char *item=history51_nav(&history,line.text,c==KEY64_UP);
+            if(item)edit55_replace(&line,item);
+        }else edit55_key(&line,c);
     }
 }

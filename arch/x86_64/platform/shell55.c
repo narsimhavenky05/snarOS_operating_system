@@ -1,0 +1,149 @@
+#include "shell55.h"
+#include "console64.h"
+#include "heap64.h"
+#include "storage64.h"
+
+static unsigned size55(const char *s){unsigned n=0;while(s[n])n++;return n;}
+static int is(const char *s,const char *word)
+{
+    while(*word&&*word==*s){word++;s++;}
+    return !*word&&(!*s||*s==' ');
+}
+static char *trim(char *s)
+{
+    while(*s==' ')s++;
+    unsigned n=size55(s);
+    while(n&&s[n-1]==' ')s[--n]=0;
+    return s;
+}
+static int path55(const char *arg,char *path)
+{
+    return *arg&&vfs64_resolve(storage64_cwd(),arg,path);
+}
+static int read55(const char *arg,char *out,unsigned *len)
+{
+    char path[VFS64_PATH_LIMIT+1];
+    struct vfs64_node node;
+    if(!path55(arg,path)||!vfs64_lookup(path,&node)||node.directory||node.size>4096||
+       !vfs64_read(&node,out,node.size))return 0;
+    *len=node.size;
+    out[*len]=0;
+    return 1;
+}
+static int redirect(const char *cmd,const char *dest,int append)
+{
+    char path[VFS64_PATH_LIMIT+1];
+    if(!path55(dest,path)||!path[1]||!vfs64_writable())return 0;
+    char *text=kmalloc(4098);
+    if(!text)return 0;
+    unsigned n=0;
+    int ok=0;
+    if(is(cmd,"cat")){
+        const char *src=cmd+3;
+        while(*src==' ')src++;
+        if(!read55(src,text,&n))goto done;
+        for(unsigned i=0;i<n;i++)
+            if(text[i]!='\n'&&(text[i]<32||text[i]>126))text[i]='?';
+        if(n&&text[n-1]!='\n')text[n++]='\n';
+    }else{
+        const char *src=is(cmd,"pwd")?storage64_cwd():cmd+4;
+        while(*src==' ')src++;
+        while(*src)text[n++]=*src++;
+        text[n++]='\n';
+    }
+    struct vfs64_node old;
+    if(append&&vfs64_lookup(path,&old)){
+        if(old.directory||old.size>VFS64_FILE_LIMIT-n)goto done;
+        char *both=kmalloc(old.size+n);
+        if(!both)goto done;
+        if(vfs64_read(&old,both,old.size)){
+            for(unsigned i=0;i<n;i++)both[old.size+i]=text[i];
+            ok=vfs64_write(path,both,old.size+n);
+        }
+        kfree(both);
+    }else if(append)ok=vfs64_create(path,text,n);
+    else ok=vfs64_write(path,text,n);
+done:
+    kfree(text);
+    return ok;
+}
+static int script(const char *arg);
+static int allowed(const char *s)
+{
+    return is(s,"echo")||is(s,"pwd")||is(s,"cat")||is(s,"ls")||is(s,"stat")||
+           is(s,"tree")||is(s,"time")||is(s,"version")||is(s,"help")||is(s,"mem")||is(s,"ps");
+}
+/* Parse twice so a malformed tail never executes an earlier command. */
+static int parse(const char *line,int in_script,int run)
+{
+    unsigned count=0;
+    while(*line){
+        char buf[128],*dest=0;
+        unsigned n=0,quote=0,append=0;
+        if(++count>8)return 0;
+        while(*line){
+            char c=*line++;
+            if(c=='\''){quote=!quote;continue;}
+            if(!quote&&c==';'){if(!*line)return 0;break;}
+            if(!quote&&(c=='|'||c=='&'||c=='<'))return 0;
+            if(!quote&&c=='>'){
+                if(dest||n>=127)return 0;
+                append=(*line=='>');
+                line+=append;
+                buf[n++]=0;dest=buf+n;continue;
+            }
+            if(n>=127)return 0;
+            buf[n++]=c;
+        }
+        buf[n]=0;
+        char *cmd=trim(buf);
+        if(quote||!*cmd||(in_script&&!allowed(cmd)))return 0;
+        if(dest){
+            dest=trim(dest);
+            char path[VFS64_PATH_LIMIT+1];
+            if(!(is(cmd,"echo")||is(cmd,"pwd")||is(cmd,"cat"))||
+               !path55(dest,path)||!path[1])return 0;
+            if(run&&!redirect(cmd,dest,append)){
+                console64_write("Redirection failed.\n");return 0;
+            }
+        }else if(is(cmd,"source")){
+            char *arg=trim(cmd+6);
+            if(!*arg||(run&&!script(arg)))return 0;
+        }else if(run)shell55_builtin(cmd);
+    }
+    return 1;
+}
+static int script(const char *arg)
+{
+    char *file=kmalloc(4097);
+    unsigned len=0;
+    int ok=0;
+    if(!file||!read55(arg,file,&len))goto done;
+    for(unsigned i=0;i<len;i++){
+        if(file[i]=='\r'&&file[i+1]=='\n')file[i]=' ';
+        if(file[i]=='\t')file[i]=' ';
+        if(file[i]!='\n'&&(file[i]<32||file[i]>126))goto done;
+    }
+    for(unsigned pass=0;pass<2;pass++){
+        unsigned lines=0;
+        for(unsigned i=0;i<len;){
+            unsigned start=i;
+            while(i<len&&file[i]!='\n')i++;
+            if(i-start>127||++lines>64)goto done;
+            char row[128];
+            for(unsigned j=start;j<i;j++)row[j-start]=file[j];
+            row[i-start]=0;i++;
+            char *s=trim(row);
+            if(*s&&*s!='#'&&!parse(s,1,pass))goto done;
+        }
+    }
+    ok=1;
+done:
+    if(file)kfree(file);
+    return ok;
+}
+void shell55_line(char *line)
+{
+    char *s=trim(line);
+    if(!parse(s,0,0)||!parse(s,0,1))console64_write("Check shell syntax, script or command limits.\n");
+}

@@ -236,3 +236,5 @@ void storage64_tree(const char *arg)
     if(w->truncated)console64_write("Tree display limit reached.\n");
     kfree(w);
 }
+
+const char *storage64_cwd(void){return cwd;}

@@ -29,5 +29,12 @@ int main(void)
     unsigned pixel=(8+4*16+14)*800+8+8*12;
     assert(fb[pixel]!=fb[0]);console64_cursor(0);assert(fb[pixel]==fb[0]);
     console64_cursor(1);assert(fb[pixel]!=fb[0]);
+    console64_move(-8);
+    assert(fb[pixel]==fb[0]&&fb[pixel-96]!=fb[0]);
+    console64_move(8);
+    assert(fb[pixel]!=fb[0]);
+    for(unsigned i=0;i<60;i++)console64_char('a');
+    console64_move(-60);
+    assert(fb[pixel]!=fb[0]);
     puts("PASS: Phase 51 history, welcome, cursor and early serial output");
 }

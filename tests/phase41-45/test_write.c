@@ -74,6 +74,7 @@ static char message[256];
 static int chain,empty;
 void console64_char(char c){(void)c;}
 void console64_write(const char *s){chain|=!strcmp(s,"CHAIN.TXT");empty|=!strcmp(s,"EMPTY.TXT");snprintf(message,sizeof message,"%s",s);}
+#include "../phase52-55/shell_checks.h"
 int main(int argc,char **argv)
 {
     assert(argc==4);size_t bytes,elfsize;uint8_t *b=read_file(argv[1],&bytes),*elf=read_file(argv[2],&elfsize);
@@ -144,7 +145,7 @@ int main(int argc,char **argv)
     assert(fat64_remove(&f,"/CACHED.TXT",0)&&!fat64_lookup(&f,"/CACHED.TXT",&n));
     block64_cache_start(0);
     puts("PASS: sector cache hit, update and delete invalidation");
-    assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();
+    assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();checks55();
     storage64_tree("/docs");assert(chain&&empty&&!allocations);
     storage64_tree("/README.TXT");assert(!strcmp(message,"Not a directory.\n")&&!allocations);
     puts("PASS: descriptor ownership, seek, bad pointers, limits, close commit, reaper discard");

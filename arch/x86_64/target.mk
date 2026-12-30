@@ -119,6 +119,7 @@ regression: all audit host-test
 	@echo "PHASE 41-45 WRITABLE STORAGE REGRESSION PASS"
 	@echo "PHASE 46-50 STORAGE REGRESSION PASS"
 	@echo "PHASE 51 SHELL REGRESSION PASS"
+	@echo "PHASE 52-55 SHELL REGRESSION PASS"
 .PHONY: disk-check disk-recover
 disk-check: $(DATA_IMAGE)
 	python3 scripts/phase46_disk.py check $(DATA_IMAGE)

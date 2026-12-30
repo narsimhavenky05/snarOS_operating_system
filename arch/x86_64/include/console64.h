@@ -4,6 +4,12 @@
 struct key64 {unsigned shift,caps,caps_down,num,num_down,extended,pause_bytes;};
 #define KEY64_UP 17
 #define KEY64_DOWN 18
+#define KEY64_LEFT 19
+#define KEY64_RIGHT 20
+#define KEY64_HOME 21
+#define KEY64_END 22
+#define KEY64_DELETE 23
+void console64_move(int delta);
 void console64_cursor(int visible);
 char key64_decode(struct key64 *,unsigned byte);
 int keyboard64_init(void);
