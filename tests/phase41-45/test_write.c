@@ -69,9 +69,11 @@ static void fd_tests(void)
     fd64_reap(2);assert(!allocations);
     struct vfs64_node n;assert(vfs64_lookup(path,&n)&&n.size==4&&vfs64_read(&n,buf,4)&&!memcmp(buf,"file",4));
 }
+static char message[256];
+void console64_write(const char *s){snprintf(message,sizeof message,"%s",s);}
 int main(int argc,char **argv)
 {
-    assert(argc==3);size_t bytes,elfsize;uint8_t *b=read_file(argv[1],&bytes),*elf=read_file(argv[2],&elfsize);
+    assert(argc==4);size_t bytes,elfsize;uint8_t *b=read_file(argv[1],&bytes),*elf=read_file(argv[2],&elfsize);
     struct user64_plan plan;assert(user64_elf_plan(elf,elfsize,&plan));
     struct mock m={.p=b,.sectors=bytes/512};struct block64 d={m.sectors,rd,&m,wr,flush};struct partition64 part;
     assert(partition64_find(&d,&part)==1&&part.kind==2&&part.first==2048&&part.count==131072);
@@ -93,7 +95,7 @@ int main(int argc,char **argv)
     assert(vfs64_resolve("/DOCS","../work//./note.txt",path)&&!strcmp(path,"/WORK/NOTE.TXT"));
     assert(vfs64_resolve("/DOCS","../../../",path)&&!strcmp(path,"/"));
     assert(vfs64_resolve("/DOCS","",path)&&!strcmp(path,"/DOCS"));
-    assert(!vfs64_resolve("/","/bad name",path)&&!vfs64_resolve("/","/toolongname.txt",path));
+    assert(!vfs64_resolve("/","/bad name",path)&&!vfs64_resolve("/","/thisfilenamehasmorethan26chars.txt",path));
     struct vfs64_node n;uint8_t data[1301],out[1301];
     for(unsigned i=0;i<sizeof data;i++)data[i]=(uint8_t)(i%251);
     assert(fat64_mkdir(&f,"/WORK")&&fat64_write_file(&f,"/WORK/TEST.BIN",data,sizeof data));
@@ -109,11 +111,18 @@ int main(int argc,char **argv)
     assert(get32(b+f.fat*512+4)&0x08000000);
     assert(!memcmp(b+f.fat*512,b+(f.fat+f.fat_sectors)*512,f.fat_sectors*512));
     assert(fat64_mount(&f,&d,part.first,part.count)&&f.writable&&!fat64_lookup(&f,"/WORK",&n));
-    /* Directory slot exhaustion: no overwrite or change when full. */
+    /* Grow a full directory and preserve earlier records. */
     assert(fat64_mkdir(&f,"/FULL"));
     char child[]="/FULL/F00";
     for(unsigned i=0;i<13;i++){child[7]=(char)('0'+i/10);child[8]=(char)('0'+i%10);assert(fat64_write_file(&f,child,0,0));}
-    unsigned writes=m.writes;assert(!fat64_write_file(&f,"/FULL/OVER",0,0)&&m.writes==writes);
+    assert(fat64_write_file(&f,"/FULL/OVER",0,0)&&fat64_lookup(&f,"/FULL/OVER",&n));
+    assert(fat64_lookup(&f,"/FULL/F00",&n)&&fat64_remove(&f,"/FULL/OVER",0));
+    assert(fat64_write_file(&f,"/FULL/PROJECT-NOTES-2026.TXT","abc",3));
+    assert(fat64_lookup(&f,"/full/project-notes-2026.txt",&n)&&!strcmp(n.name,"PROJECT-NOTES-2026.TXT"));
+    assert(fat64_write_file(&f,"/FULL/PROJECT-NOTES-2026.TXT","test",4));
+    assert(fat64_lookup(&f,"/FULL/PROJECT-NOTES-2026.TXT",&n)&&n.size==4);
+    assert(!fat64_remove(&f,"/FULL",1)&&fat64_remove(&f,"/FULL/PROJECT-NOTES-2026.TXT",0));
+    assert(!fat64_lookup(&f,"/FULL/PROJECT-NOTES-2026.TXT",&n));
     for(unsigned i=0;i<13;i++){child[7]=(char)('0'+i/10);child[8]=(char)('0'+i%10);assert(fat64_remove(&f,child,0));}
     assert(fat64_remove(&f,"/FULL",1));
     /* Maximum size and exact-chain verification. */
@@ -122,9 +131,36 @@ int main(int argc,char **argv)
     assert(fat64_write_file(&f,"/BIG.BIN",big,VFS64_FILE_LIMIT)&&fat64_lookup(&f,"/BIG.BIN",&n)&&fat64_read_file(&f,&n,copy,VFS64_FILE_LIMIT)&&!memcmp(big,copy,VFS64_FILE_LIMIT));
     assert(!fat64_write_file(&f,"/BIG.BIN",big,VFS64_FILE_LIMIT+1)&&fat64_remove(&f,"/BIG.BIN",0));
     free(big);free(copy);
-    puts("PASS: mkdir, COW replace, multicluster contents, 64 KiB limit, directory exhaustion, empty files, deletion, remount, clean mirrored FAT");
+    puts("PASS: mkdir, COW replace, multicluster contents, 64 KiB limit, directory growth and VFAT names, empty files, deletion, remount, clean mirrored FAT");
+    block64_cache_start(&d);
+    assert(block64_read(&d,f.data,1,out)&&block64_read(&d,f.data,1,out)&&block64_hits()==1&&block64_misses()==1);
+    assert(fat64_write_file(&f,"/CACHED.TXT","one",3)&&fat64_lookup(&f,"/CACHED.TXT",&n));
+    assert(fat64_read_file(&f,&n,out,sizeof out)&&!memcmp(out,"one",3));
+    assert(fat64_write_file(&f,"/CACHED.TXT","two",3)&&fat64_lookup(&f,"/CACHED.TXT",&n));
+    assert(fat64_read_file(&f,&n,out,sizeof out)&&!memcmp(out,"two",3));
+    assert(fat64_remove(&f,"/CACHED.TXT",0)&&!fat64_lookup(&f,"/CACHED.TXT",&n));
+    block64_cache_start(0);
+    puts("PASS: sector cache hit, update and delete invalidation");
     assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();
     puts("PASS: descriptor ownership, seek, bad pointers, limits, close commit, reaper discard");
+    block64_cache_start(&d);
+    assert(vfs64_mkdir("/PROJECTS"));
+    for(unsigned i=0;i<24;i++){
+        char path2[64];snprintf(path2,sizeof path2,"/PROJECTS/RELEASE-NOTES-%02u.TXT",i);
+        assert(vfs64_create(path2,"notes",5)&&!vfs64_create(path2,"bad",3));
+    }
+    char args[]="/PROJECTS/RELEASE-NOTES-23.TXT /LATEST-NOTES.TXT";
+    storage64_copy(args,0);assert(!strcmp(message,"Copied.\n"));
+    char move[]="/LATEST-NOTES.TXT /FINAL-RELEASE.TXT";
+    storage64_copy(move,1);assert(!strcmp(message,"Moved.\n"));
+    assert(!vfs64_lookup("/LATEST-NOTES.TXT",&n)&&vfs64_lookup("/FINAL-RELEASE.TXT",&n));
+    assert(vfs64_read(&n,out,sizeof out)&&n.size==5&&!memcmp(out,"notes",5));
+    char conflict[]="/NEW.TXT /FINAL-RELEASE.TXT";storage64_copy(conflict,1);
+    assert(vfs64_lookup("/NEW.TXT",&n)&&n.size==4);
+    assert(vfs64_lookup("/FINAL-RELEASE.TXT",&n)&&n.size==5);
+    FILE *exported=fopen(argv[3],"wb");assert(exported&&fwrite(b,1,bytes,exported)==bytes&&!fclose(exported));
+    block64_cache_start(0);
+    puts("PASS: actual shell copy/move, no overwrite, multi-sector directory with 24 long names");
     /* Inject an error after both dirty copies are written; no false success, no new entry. */
     m.fail_write=m.writes+3;
     assert(!fat64_write_file(&f,"/FAIL.TXT","not published",13)&&!f.writable);

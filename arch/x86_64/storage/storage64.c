@@ -53,7 +53,7 @@ int storage64_boot(void)
     uint8_t b[512];if(!block64_read(&disk,0,1,b)||block64_read(&disk,disk.sectors,1,b))return 0;
     serial64_write("SNAROS P37 BLOCK DEVICE OK\nSNAROS P38 VIRTIO READ OK\n");
     if(!vfs64_mount(&disk))return 0;
-    available=1;
+    available=1;block64_cache_start(&disk);
     vfs64_visit_fn checker;__asm__ volatile("leaq check_root(%%rip),%0":"=r"(checker));
     unsigned mask=0;
     if(!vfs64_list("/",checker,&mask)||mask!=7)return 0;
@@ -77,6 +77,7 @@ int storage64_boot(void)
 }
 void storage64_info(void)
 {
+    console64_write("Cache hits: ");console64_number(block64_hits());console64_write(" misses: ");console64_number(block64_misses());console64_char('\n');
     console64_write("PCI devices: ");console64_number(pci_count);console64_char('\n');
     if(available){console64_write(vfs64_writable()?"VirtIO writable sectors: ":"VirtIO read-only sectors: ");console64_number(disk.sectors);console64_write("\nFAT32 mounted at /\n");}
     else console64_write("No supported data volume.\n");
@@ -160,4 +161,26 @@ void storage64_mutate(const char *cmd,char *arg)
         }
     }
     console64_write(ok?"Saved.\n":"Filesystem operation failed.\n");
+}
+
+/* Single shell, no overwrite. Verify the new bytes before removing source. */
+void storage64_copy(char *arg,int move)
+{
+    char *dst=arg;while(*dst&&*dst!=' ')dst++;
+    if(*dst)*dst++=0;
+    while(*dst==' ')dst++;
+    char from[121],to[121];struct vfs64_node n,other;
+    if(!*arg||!*dst||!vfs64_resolve(cwd,arg,from)||!vfs64_resolve(cwd,dst,to)||
+       !vfs64_lookup(from,&n)||n.directory||n.size>VFS64_FILE_LIMIT||vfs64_lookup(to,&other)){
+        console64_write("Check file paths. Destination must be new.\n");return;
+    }
+    unsigned char *p=kmalloc(n.size?n.size:1),*q=kmalloc(n.size?n.size:1);
+    int ok=p&&q&&vfs64_read(&n,p,n.size)&&vfs64_create(to,p,n.size)&&
+        vfs64_lookup(to,&other)&&other.size==n.size&&vfs64_read(&other,q,n.size);
+    for(unsigned i=0;ok&&i<n.size;i++)if(p[i]!=q[i])ok=0;
+    if(p)kfree(p);
+    if(q)kfree(q);
+    if(!ok)console64_write("Copy failed. Check destination.\n");
+    else if(move&&!vfs64_remove(from,0))console64_write("Copied. Source removal failed.\n");
+    else console64_write(move?"Moved.\n":"Copied.\n");
 }

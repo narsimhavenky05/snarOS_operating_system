@@ -112,6 +112,60 @@ static int chain(const struct fat64 *f,uint32_t c,uint32_t *list,unsigned limit,
     }
     *count=n;return 1;
 }
+
+/* ASCII VFAT subset. Entries always reside in the same sector as their alias. */
+static const uint8_t offsets[13]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+static uint8_t checksum(const uint8_t *p)
+{
+    uint8_t x=0;
+    for(unsigned i=0;i<11;i++)x=(uint8_t)(((x&1)<<7)+(x>>1)+p[i]);
+    return x;
+}
+static int component(const char *p,unsigned n,char out[27])
+{
+    if(!n||n>26)return 0;
+    unsigned dot=0;
+    for(unsigned i=0;i<n;i++){
+        unsigned c=upper((unsigned char)p[i]);
+        if(c=='.'){if(dot||!i||i+1==n)return 0;dot=1;}
+        else if(!safe_char(c))return 0;
+        out[i]=(char)c;
+    }
+    out[n]=0;return 1;
+}
+static int equal_name(const char *a,const char *b)
+{while(*a&&*a==*b){a++;b++;}return *a==*b;}
+static int longname(const uint8_t *b,unsigned off,char out[27])
+{
+    if(off<32||b[off-21]!=15||b[off-32]==0xe5)return 0;
+    unsigned n=0,finished=0;
+    for(unsigned seq=1;seq<=2&&off>=seq*32;seq++){
+        const uint8_t *r=b+off-seq*32;
+        if((r[0]&0xbf)!=seq||r[11]!=15||r[12]||r[13]!=checksum(b+off)||le16(r+26))return -1;
+        for(unsigned j=0;j<13;j++){
+            unsigned v=le16(r+offsets[j]);
+            if(finished){if(v!=0xffff)return -1;}
+            else if(!v)finished=1;
+            else if(v>127)return -1;
+            else out[n++]=(char)v;
+        }
+        if(r[0]&64)return component(out,n,out)?(int)seq:-1;
+        if(finished)return -1;
+    }
+    return -1;
+}
+static void encode_long(uint8_t *e,const char *name,unsigned n,unsigned slots)
+{
+    for(unsigned seq=1;seq<=slots;seq++){
+        uint8_t *r=e-32*seq;
+        for(unsigned j=0;j<32;j++)r[j]=0;
+        r[0]=(uint8_t)(seq|(seq==slots?64:0));r[11]=15;r[13]=checksum(e);
+        for(unsigned j=0;j<13;j++){
+            unsigned i=(seq-1)*13+j,v=i<n?(unsigned char)name[i]:i==n?0:65535;
+            r[offsets[j]]=(uint8_t)v;r[offsets[j]+1]=(uint8_t)(v>>8);
+        }
+    }
+}
 static int scan_dir(const struct fat64 *f,uint32_t cluster,const char *key,struct vfs64_node *out,vfs64_visit_fn visit,void *ctx)
 {
     uint32_t list[FAT64_DIR_LIMIT];unsigned count;
@@ -124,9 +178,9 @@ static int scan_dir(const struct fat64 *f,uint32_t cluster,const char *key,struc
             if(!e[0])return key?0:1;
             struct vfs64_node node={0};if(!decode(e,&node))continue;
             if((node.directory||node.size)&&!valid_cluster(f,node.cluster))return 0;
+            if(longname(b,k,node.name)<0)return 0;
             if(key){
-                unsigned same=1;for(unsigned a=0;a<11;a++)if(e[a]!=(unsigned char)key[a])same=0;
-                if(same){*out=node;return 1;}
+                if(equal_name(key,node.name)){*out=node;return 1;}
             }else if(visit&&!visit(ctx,&node))return 0;
         }
     }
@@ -140,8 +194,8 @@ int fat64_lookup(const struct fat64 *f,const char *path,struct vfs64_node *out)
     while(*p){
         if(++depth>8||!node.directory)return 0;
         const char *first=p;size_t n=0;
-        while(*p&&*p!='/'){if(++used>VFS64_PATH_LIMIT||++n>12)return 0;p++;}
-        char key[11];if(!name83(first,n,key)||!scan_dir(f,node.cluster,key,&node,0,0))return 0;
+        while(*p&&*p!='/'){if(++used>VFS64_PATH_LIMIT||++n>26)return 0;p++;}
+        char key[27];if(!component(first,n,key)||!scan_dir(f,node.cluster,key,&node,0,0))return 0;
         if(*p=='/'){p++;used++;if(!*p)return 0;}
     }
     *out=node;return 1;
@@ -165,7 +219,7 @@ int fat64_read_file(const struct fat64 *f,const struct vfs64_node *n,void *out,s
     return !remain;
 }
 
-/* Writable prototype: short names, one-sector clusters, mirrored FAT, no directory
+/* Writable prototype: short names, one-sector clusters, mirrored FAT, bounded directory
    extension. Allocate new chains before publishing, then retire old chains. */
 #define FAT_MASK UINT32_C(0x0fffffff)
 #define FAT_CLEAN UINT32_C(0x08000000)
@@ -195,46 +249,65 @@ static int clean(struct fat64 *f,int value)
     uint32_t old=le32(b+4)&FAT_MASK;
     return set_fat(f,1,old,value?old|FAT_CLEAN:old&~FAT_CLEAN)&&block64_flush(f->disk);
 }
-struct slot{uint64_t lba;unsigned off,exists;uint32_t parent;uint8_t entry[32];};
+struct slot{
+    uint64_t lba;unsigned off,exists,slots,length;uint32_t parent,tail;
+    uint8_t entry[32];char name[27];
+};
 static int find_slot(const struct fat64 *f,const char *path,struct slot *s,char key[11])
 {
-    char parent[VFS64_PATH_LIMIT+1];unsigned n=0,last=0;
+    char parent[VFS64_PATH_LIMIT+1];unsigned n=0,last=0,depth=0;
     if(!path||*path!='/')return 0;
-    while(path[n]){if(n==VFS64_PATH_LIMIT)return 0;if(path[n]=='/')last=n;n++;}
-    if(!name83(path+last+1,n-last-1,key))return 0;
+    while(path[n]){if(n==VFS64_PATH_LIMIT)return 0;if(path[n]=='/'){last=n;if(++depth>8)return 0;}n++;}
+    *s=(struct slot){.length=n-last-1};
+    if(!component(path+last+1,s->length,s->name))return 0;
+    if(!name83(s->name,s->length,key)){
+        s->slots=(s->length+12)/13;
+        unsigned h=2166136261u;
+        for(unsigned i=0;i<s->length;i++)h=(h^(unsigned char)s->name[i])*16777619u;
+        for(unsigned i=0;i<8;i++){key[i]="0123456789ABCDEF"[h&15];h>>=4;}
+        key[8]='L';key[9]='F';key[10]='N';
+    }
     unsigned plen=last?last:1;
     for(unsigned i=0;i<plen;i++)parent[i]=path[i];
     parent[plen]=0;
     struct vfs64_node dir;if(!fat64_lookup(f,parent,&dir)||!dir.directory)return 0;
     uint32_t list[FAT64_DIR_LIMIT];unsigned count;
     if(!chain(f,dir.cluster,list,FAT64_DIR_LIMIT,&count))return 0;
-    *s=(struct slot){.parent=dir.cluster};
+    s->parent=dir.cluster;s->tail=count<FAT64_DIR_LIMIT?list[count-1]:0;
     for(unsigned i=0;i<count;i++){
-        uint8_t b[512];uint64_t lba=cluster_lba(f,list[i]);
+        uint8_t b[512];uint64_t lba=cluster_lba(f,list[i]);unsigned run=0,end=0;
         if(!block64_read(f->disk,lba,1,b))return 0;
         for(unsigned k=0;k<512;k+=32){
             uint8_t *e=b+k;
-            if(!e[0]||e[0]==0xe5){
-                /* Keep an end sentinel; no directory expansion. */
-                if(!s->lba&&(e[0]==0xe5||k<480)){s->lba=lba;s->off=k;for(unsigned j=0;j<32;j++)s->entry[j]=e[j];}
-                if(!e[0])return 1;
+            if(!e[0])end=1;
+            if(end||e[0]==0xe5){
+                if(++run>=s->slots+1&&!s->lba&&(!end||k<480)){
+                    s->lba=lba;s->off=k;
+                    for(unsigned j=0;j<32;j++)s->entry[j]=e[j];
+                }
                 continue;
             }
+            run=0;if(e[11]==15||e[0]=='.')continue;
             unsigned same=1;for(unsigned j=0;j<11;j++)if(e[j]!=(uint8_t)key[j])same=0;
-            if(same){
-                if(s->exists||e[11]==0x0f||(e[11]&9))return 0;
-                s->lba=lba;s->off=k;s->exists=1;for(unsigned j=0;j<32;j++)s->entry[j]=e[j];
-            }
+            struct vfs64_node node={0};if(!decode(e,&node))return 0;
+            int slots=longname(b,k,node.name);if(slots<0)return 0;
+            if(equal_name(node.name,s->name)){
+                if(s->exists||(e[11]&9)||!same||slots!=(int)s->slots)return 0;
+                s->lba=lba;s->off=k;s->exists=1;
+                for(unsigned j=0;j<32;j++)s->entry[j]=e[j];
+            }else if(same)return 0; /* alias collision */
         }
+        if(end&&i+1<count)return 0;
     }
-    return 1;
+    return s->lba||s->tail;
 }
-static int empty_dir(const struct fat64 *f,uint32_t c)
+static int empty_dir(const struct fat64 *f,const uint32_t *list,unsigned count)
 {
-    uint8_t b[512];
-    if(!block64_read(f->disk,cluster_lba(f,c),1,b))return 0;
-    if(b[0]!='.'||b[1]!=' '||b[32]!='.'||b[33]!='.'||!(b[11]&16)||!(b[43]&16))return 0;
-    for(unsigned k=64;k<512;k+=32){if(!b[k])return 1;if(b[k]!=0xe5)return 0;}
+    for(unsigned i=0;i<count;i++){
+        uint8_t b[512];if(!block64_read(f->disk,cluster_lba(f,list[i]),1,b))return 0;
+        if(!i&&(b[0]!='.'||b[1]!=' '||b[32]!='.'||b[33]!='.'||!(b[11]&16)||!(b[43]&16)))return 0;
+        for(unsigned k=i?0:64;k<512;k+=32)if(b[k]&&b[k]!=0xe5)return 0;
+    }
     return 1;
 }
 static int get_old(const struct fat64 *f,const struct slot *s,int directory,uint32_t *old,unsigned *n)
@@ -243,7 +316,7 @@ static int get_old(const struct fat64 *f,const struct slot *s,int directory,uint
     struct vfs64_node node={0};
     if(!decode(s->entry,&node)||node.directory!=(unsigned)directory||(s->entry[11]&1))return 0;
     if(directory){
-        if(node.cluster==f->root||!chain(f,node.cluster,old,1,n)||*n!=1||!empty_dir(f,node.cluster))return 0;
+        if(node.cluster==f->root||!chain(f,node.cluster,old,FAT64_DIR_LIMIT,n)||!empty_dir(f,old,*n))return 0;
     }else{
         if(node.size>VFS64_FILE_LIMIT)return 0;
         unsigned need=(node.size+511)/512;
@@ -273,15 +346,32 @@ static void entry(uint8_t *e,const char key[11],unsigned attr,uint32_t c,uint32_
 }
 static int mutate(struct fat64 *f,const char *path,const void *data,size_t size,int op)
 {
-    /* 0 replace/create file; 1 mkdir; 2 remove file; 3 remove empty directory */
+    /* 0 replace/create file; 1 mkdir; 2 remove file; 3 remove empty directory; 4 exclusive create */
+    int exclusive=op==4;if(exclusive)op=0;
     if(!f||!f->writable||size>VFS64_FILE_LIMIT||(!data&&size))return 0;
-    struct slot s;char key[11];uint32_t old[FAT_CHAIN_MAX],fresh[FAT_CHAIN_MAX];unsigned n;
-    if(!find_slot(f,path,&s,key)||!s.lba||(op==1&&s.exists)||(op>=2&&!s.exists)||
+    struct slot s;char key[11];uint32_t old[FAT_CHAIN_MAX],fresh[FAT_CHAIN_MAX+1];unsigned n;
+    if(!find_slot(f,path,&s,key)||((op==1||exclusive)&&s.exists)||(op>=2&&!s.exists)||
        !get_old(f,&s,op==3,old,&n))return 0;
     unsigned need=op==1?1:op==0?(unsigned)((size+511)/512):0;
-    if(!find_free(f,fresh,need))return 0;
+    unsigned grow=!s.lba;
+    if(!find_free(f,fresh,need+grow))return 0;
     /* From this point every failed write/flush quarantines the volume. */
     if(!clean(f,0))goto fail;
+    if(grow){
+        uint8_t page[512],fat[512];zero(page,512);
+        s.lba=cluster_lba(f,fresh[need]);s.off=s.slots*32;
+        if(!block64_write(f->disk,s.lba,1,page)||!set_fat(f,fresh[need],0,FAT_MASK)||!block64_flush(f->disk))goto fail;
+        uint64_t last=cluster_lba(f,s.tail);
+        if(!block64_read(f->disk,last,1,page))goto fail;
+        unsigned end=0;
+        for(unsigned k=0;k<512;k+=32){
+            if(!page[k])end=1;
+            if(end){zero(page+k,32);page[k]=0xe5;}
+        }
+        if(!block64_write(f->disk,last,1,page)||!block64_flush(f->disk)||!pair(f,s.tail/128,fat))goto fail;
+        uint32_t prev=le32(fat+(s.tail%128)*4)&FAT_MASK;
+        if(prev<FAT_EOC||!set_fat(f,s.tail,prev,fresh[need])||!block64_flush(f->disk))goto fail;
+    }
     for(unsigned i=0;i<need;i++){
         uint8_t b[512];zero(b,512);
         if(op==1){
@@ -297,10 +387,11 @@ static int mutate(struct fat64 *f,const char *path,const void *data,size_t size,
     if(!block64_flush(f->disk))goto fail;
     uint8_t b[512];if(!block64_read(f->disk,s.lba,1,b))goto fail;
     for(unsigned i=0;i<32;i++)if(b[s.off+i]!=s.entry[i])goto fail;
-    if(op>=2)b[s.off]=0xe5;
+    if(op>=2){for(unsigned i=0;i<=s.slots;i++)b[s.off-32*i]=0xe5;}
     else{
-        if(!s.entry[0])b[s.off+32]=0;
+        if(!s.entry[0]&&s.off<480)b[s.off+32]=0;
         entry(b+s.off,key,op==1?16:32,need?fresh[0]:0,(uint32_t)size);
+        encode_long(b+s.off,s.name,s.length,s.slots);
     }
     if(!block64_write(f->disk,s.lba,1,b)||!block64_flush(f->disk))goto fail;
     for(unsigned i=0;i<n;i++){
@@ -316,3 +407,5 @@ fail:
 int fat64_write_file(struct fat64 *f,const char *p,const void *d,size_t n){return mutate(f,p,d,n,0);}
 int fat64_mkdir(struct fat64 *f,const char *p){return mutate(f,p,0,0,1);}
 int fat64_remove(struct fat64 *f,const char *p,int dir){return mutate(f,p,0,0,dir?3:2);}
+
+int fat64_create(struct fat64 *f,const char *p,const void *d,size_t n){return mutate(f,p,d,n,4);}

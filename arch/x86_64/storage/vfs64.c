@@ -28,7 +28,7 @@ static int add_path(const char *p,char *out,unsigned *len,unsigned *depth)
     while(*p){
         if(*p=='/'){p++;if(++consumed>VFS64_PATH_LIMIT)return 0;continue;}
         const char *first=p;unsigned n=0;
-        while(*p&&*p!='/'){p++;if(++n>12||++consumed>VFS64_PATH_LIMIT)return 0;}
+        while(*p&&*p!='/'){p++;if(++n>26||++consumed>VFS64_PATH_LIMIT)return 0;}
         if(n==1&&first[0]=='.')continue;
         if(n==2&&first[0]=='.'&&first[1]=='.'){
             if(*depth){while(*len>1&&out[*len-1]!='/')(*len)--;if(*len>1)(*len)--;(*depth)--;}
@@ -42,7 +42,7 @@ static int add_path(const char *p,char *out,unsigned *len,unsigned *depth)
             if(c=='.'){if(dot||!base||i+1==n)return 0;dot=1;}
             else {
                 if(!((c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'))return 0;
-                if(dot){if(++ext>3)return 0;}else if(++base>8)return 0;
+                if(dot){if(++ext>24)return 0;}else if(++base>26)return 0;
             }
             out[(*len)++]=(char)c;
         }
@@ -57,3 +57,5 @@ int vfs64_resolve(const char *cwd,const char *path,char out[VFS64_PATH_LIMIT+1])
     if((*path!='/'&&!add_path(cwd,buf,&n,&depth))||!add_path(path,buf,&n,&depth))return 0;
     buf[n]=0;for(unsigned i=0;i<=n;i++)out[i]=buf[i];return 1;
 }
+
+int vfs64_create(const char *p,const void *d,size_t n){return mounted&&fat64_create(&mount,p,d,n);}

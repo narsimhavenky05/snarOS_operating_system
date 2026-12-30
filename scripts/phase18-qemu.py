@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """OVMF smoke test. Uses non-Secure-Boot firmware and private variable-store copies."""
 import argparse
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode=True
+import phase46_disk as safety
 import os
 from pathlib import Path
 import re
@@ -170,6 +175,10 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                 test_cmd("write note.txt alpha","\nSaved.\n")
                 test_cmd("append note.txt beta","\nSaved.\n")
                 test_cmd("cat note.txt","\nalphabeta\n")
+                test_cmd("cp note.txt project-notes-2026.txt","Copied.")
+                test_cmd("mv project-notes-2026.txt release-notes.txt","Moved.")
+                test_cmd("cat release-notes.txt","\nalphabeta\n")
+                test_cmd("stat project-notes-2026.txt","Path not found.")
                 test_cmd("touch temp.txt","\nSaved.\n")
                 test_cmd("rm temp.txt","\nSaved.\n")
                 test_cmd("stat temp.txt","\nPath not found.\n")
@@ -179,6 +188,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                 test_cmd("run /bin/fstest.elf","Filesystem syscalls OK\n","Process exit: 43")
                 test_cmd("stat /discard.txt","\nPath not found.\n")
             else:
+                test_cmd("cat /work/release-notes.txt","\nalphabeta\n")
                 test_cmd("cat /work/note.txt","\nalphabeta\n")
                 test_cmd("cat /fdtest.txt","\nfd persistence proof\n")
                 test_cmd("stat /work/temp.txt","\nPath not found.\n")
@@ -241,7 +251,12 @@ def boot(build,ram,test,fault=0,data_override=None,persisted=False):
                   "-device","virtio-blk-pci,disable-legacy=on,drive=snardata"]
         if not test:
             print("Serial log (copied on exit):",log,flush=True)
-            try:return subprocess.call(cmd)
+            try:
+                with safety.locked(data_copy):
+                    safety.checkpoint(data_copy,data)
+                    return subprocess.call(cmd)
+            except (ValueError,OSError) as e:
+                raise SystemExit("Disk preflight stopped. Preserve data and run make disk-check. "+str(e))
             finally:
                 if temporary_log.exists():shutil.copyfile(temporary_log,log)
         cmd+=["-display","none"]
@@ -300,6 +315,7 @@ def main():
             data=Path(tmp)/"snarOS-data.img"
             shutil.copyfile(a.build/"snarOS-data.img",data)
             low=boot(a.build,"128M",True,data_override=data)
+            print(safety.validate(safety.read_image(data),safety.read_image(a.build/"snarOS-data.img")))
             high=boot(a.build,"512M",True,data_override=data,persisted=True)
         check_growth(low,high)
         print("PHASE 18 UEFI REGRESSION PASS")
