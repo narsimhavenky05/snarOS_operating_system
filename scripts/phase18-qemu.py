@@ -168,6 +168,11 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                 return [mapping.get(c,c) for c in command]+["ret"]
             def test_cmd(line,*expected):
                 cases.append((keys(line),["SNAROS P30 CMD "+line.split()[0]+"\n",*expected]))
+            test_cmd("tree /docs","CHAIN.TXT","EMPTY.TXT")
+            test_cmd("echo recall","\nrecall\n")
+            cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
+            test_cmd("history","echo recall")
+            test_cmd("version","snarOS x86-64 UEFI - phase 51")
             if not persisted:
                 test_cmd("mkdir /work","\nSaved.\n")
                 test_cmd("cd /work","\n/WORK\n")
@@ -201,6 +206,20 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                     time.sleep(.10)
                 wait_for(expected,start)
     print("PASS: real QMP input, FAT32 mutations and Ring 3 descriptors" if not persisted else "PASS: fresh OVMF boot reads persisted files and deletion state")
+
+def interactive(cmd, log, disk, template):
+    cmd = [*cmd, "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]
+    cmd.remove("-no-shutdown")
+    while True:
+        safety.checkpoint(disk, template)
+        log.unlink(missing_ok=True)
+        result = subprocess.call(cmd)
+        lines = log.read_text(errors="replace").splitlines() if log.exists() else []
+        if result == 35 and "SNAROS P51 REBOOT" in lines:
+            continue
+        if result == 33 and "SNAROS P51 SHUTDOWN" in lines:
+            return 0
+        return result
 
 def persistent_disk(template):
     # Only a dedicated regular disk-image file. Never open a physical host disk.
@@ -253,8 +272,7 @@ def boot(build,ram,test,fault=0,data_override=None,persisted=False):
             print("Serial log (copied on exit):",log,flush=True)
             try:
                 with safety.locked(data_copy):
-                    safety.checkpoint(data_copy,data)
-                    return subprocess.call(cmd)
+                    return interactive(cmd,temporary_log,data_copy,data)
             except (ValueError,OSError) as e:
                 raise SystemExit("Disk preflight stopped. Preserve data and run make disk-check. "+str(e))
             finally:
@@ -283,6 +301,8 @@ def boot(build,ram,test,fault=0,data_override=None,persisted=False):
                     if MARKERS[-1] in content:
                         if fault:raise RuntimeError("Expected fatal exception, got normal boot")
                         conventional,managed=check_normal(content)
+                        if content.count("Welcome to snarOS\n\nType 'help' for available commands.\n\n") != 1:
+                            raise RuntimeError("Unexpected Phase 51 greeting")
                         shell_smoke(qmp,temporary_log,proc,persisted)
                         print(f"PASS: OVMF boot {ram}; conventional frames {conventional}, managed frames {managed}")
                         return conventional,managed

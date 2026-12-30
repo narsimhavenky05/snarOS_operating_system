@@ -66,7 +66,6 @@ void kernel64_main(const struct boot64 *b)
     if(!timer64_prepare())fail("P25 TIMER");
     if(!keyboard64_init())fail("P29 KEYBOARD");
     if(!task64_init(b)||!task64_self_test())fail("P26-28 TASK SYNC");
-    console64_init(b);
     if(!user64_self_test())fail("P31-35 USER PROCESS");
     if(!storage64_boot())serial64_write("SNAROS P36-40 STORAGE UNAVAILABLE\n");
     if(b->flags&BOOT64_FRAMEBUFFER)serial64_write("SNAROS P18 GOP OK\n");
@@ -76,5 +75,7 @@ void kernel64_main(const struct boot64 *b)
     serial64_write("PHASE 21 VIRTUAL MEMORY PASS\n");
     serial64_write("PHASE 22 HEAP PASS\nPHASE 23 LOCAL APIC PASS\n");
     serial64_write("PHASE 18 X86_64 UEFI BOOT PASS\n");
+    /* Boot test writes have used the serial-only console up to here. */
+    console64_init(b);
     shell64_run();
 }

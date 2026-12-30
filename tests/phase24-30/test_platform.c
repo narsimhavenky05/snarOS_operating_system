@@ -41,7 +41,9 @@ int main(void)
     assert(!key64_decode(&k,0x2a)&&key64_decode(&k,0x1e)=='a');
     assert(!key64_decode(&k,0xaa)&&!key64_decode(&k,0xba));
     assert(key64_decode(&k,0x0e)=='\b'&&key64_decode(&k,0x1c)=='\n');
-    assert(!key64_decode(&k,0xe0)&&!key64_decode(&k,0x48));
+    assert(!key64_decode(&k,0xe0)&&key64_decode(&k,0x48)==KEY64_UP);
+    assert(!key64_decode(&k,0xe0)&&key64_decode(&k,0x50)==KEY64_DOWN);
+    assert(!key64_decode(&k,0xe0)&&!key64_decode(&k,0xd0));
     assert(!key64_decode(&k,0xe0)&&key64_decode(&k,0x35)=='/');
     assert(!key64_decode(&k,0x45)&&key64_decode(&k,0x4f)=='1'&&key64_decode(&k,0x4e)=='+');
     assert(!key64_decode(&k,0xc5)&&!key64_decode(&k,0x45)&&!key64_decode(&k,0x4f));

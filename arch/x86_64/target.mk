@@ -92,6 +92,7 @@ host-test: binaries $(DATA_IMAGE)
 	bash scripts/phase36-40-host-test.sh $(BUILD)
 	bash scripts/phase41-45-host-test.sh $(BUILD)
 	python3 tests/phase46-50/test_disk.py $(BUILD)
+	bash scripts/phase51-host-test.sh $(BUILD)
 regression: all audit host-test
 	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)
@@ -117,6 +118,7 @@ regression: all audit host-test
 	@echo "PHASE 36-40 STORAGE REGRESSION PASS"
 	@echo "PHASE 41-45 WRITABLE STORAGE REGRESSION PASS"
 	@echo "PHASE 46-50 STORAGE REGRESSION PASS"
+	@echo "PHASE 51 SHELL REGRESSION PASS"
 .PHONY: disk-check disk-recover
 disk-check: $(DATA_IMAGE)
 	python3 scripts/phase46_disk.py check $(DATA_IMAGE)

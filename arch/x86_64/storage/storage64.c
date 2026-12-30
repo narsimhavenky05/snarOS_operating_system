@@ -184,3 +184,55 @@ void storage64_copy(char *arg,int move)
     else if(move&&!vfs64_remove(from,0))console64_write("Copied. Source removal failed.\n");
     else console64_write(move?"Moved.\n":"Copied.\n");
 }
+
+int storage64_sync(void)
+{
+    return !available||!disk.write||block64_flush(&disk);
+}
+/* Queue directory paths off the kernel stack. A corrupt tree cannot recurse forever. */
+struct tree_item {char path[VFS64_PATH_LIMIT+1];unsigned depth;};
+struct tree_walk {struct tree_item dirs[64];unsigned current,total,printed,truncated;};
+static __attribute__((used)) int tree_visit(void *ptr,const struct vfs64_node *node)
+{
+    struct tree_walk *w=ptr;
+    struct tree_item *dir=&w->dirs[w->current];
+    if(w->printed>=256){w->truncated=1;return 0;}
+    w->printed++;
+    console64_write("  |- ");console64_write(node->name);
+    console64_write(node->directory?"/\n":"\n");
+    if(node->directory){
+        unsigned n=length(dir->path),extra=n>1;
+        if(w->total>=64||dir->depth>=8||n+extra+length(node->name)>VFS64_PATH_LIMIT){
+            w->truncated=1;return 1;
+        }
+        struct tree_item *child=&w->dirs[w->total++];
+        child->depth=dir->depth+1;
+        for(unsigned i=0;i<n;i++)child->path[i]=dir->path[i];
+        if(extra)child->path[n++]='/';
+        for(unsigned i=0;;i++){child->path[n++]=node->name[i];if(!node->name[i])break;}
+    }
+    return 1;
+}
+void storage64_tree(const char *arg)
+{
+    struct tree_walk *w=kcalloc(1,sizeof *w);
+    if(!w){console64_write("Out of memory.\n");return;}
+    struct vfs64_node root;
+    if(!vfs64_resolve(cwd,arg,w->dirs[0].path)||!vfs64_lookup(w->dirs[0].path,&root)||!root.directory){
+        console64_write("Not a directory.\n");kfree(w);return;
+    }
+    vfs64_visit_fn visit;
+    __asm__ volatile("leaq tree_visit(%%rip),%0":"=r"(visit));
+    w->total=1;
+    while(w->current<w->total){
+        const char *path=w->dirs[w->current].path;
+        console64_write(path);console64_char('\n');
+        if(!vfs64_list(path,visit,w)){
+            if(!w->truncated)console64_write("Directory read failed.\n");
+            break;
+        }
+        w->current++;
+    }
+    if(w->truncated)console64_write("Tree display limit reached.\n");
+    kfree(w);
+}

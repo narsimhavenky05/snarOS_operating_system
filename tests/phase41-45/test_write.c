@@ -36,6 +36,7 @@ static void queue_test(void)
 }
 static unsigned allocations;
 void *kmalloc(size_t n){void *p=malloc(n);if(p)allocations++;return p;}
+void *kcalloc(size_t n,size_t bytes){void *p=calloc(n,bytes);if(p)allocations++;return p;}
 void kfree(void *p){if(p){assert(allocations);allocations--;free(p);}}
 int user64_copy_from(const struct user64_space *s,void *dest,uint64_t src,size_t n)
 {(void)s;if(src<4096||n>256)return 0;memcpy(dest,(void *)(uintptr_t)src,n);return 1;}
@@ -70,7 +71,9 @@ static void fd_tests(void)
     struct vfs64_node n;assert(vfs64_lookup(path,&n)&&n.size==4&&vfs64_read(&n,buf,4)&&!memcmp(buf,"file",4));
 }
 static char message[256];
-void console64_write(const char *s){snprintf(message,sizeof message,"%s",s);}
+static int chain,empty;
+void console64_char(char c){(void)c;}
+void console64_write(const char *s){chain|=!strcmp(s,"CHAIN.TXT");empty|=!strcmp(s,"EMPTY.TXT");snprintf(message,sizeof message,"%s",s);}
 int main(int argc,char **argv)
 {
     assert(argc==4);size_t bytes,elfsize;uint8_t *b=read_file(argv[1],&bytes),*elf=read_file(argv[2],&elfsize);
@@ -142,6 +145,8 @@ int main(int argc,char **argv)
     block64_cache_start(0);
     puts("PASS: sector cache hit, update and delete invalidation");
     assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();
+    storage64_tree("/docs");assert(chain&&empty&&!allocations);
+    storage64_tree("/README.TXT");assert(!strcmp(message,"Not a directory.\n")&&!allocations);
     puts("PASS: descriptor ownership, seek, bad pointers, limits, close commit, reaper discard");
     block64_cache_start(&d);
     assert(vfs64_mkdir("/PROJECTS"));

@@ -133,6 +133,7 @@ static void cursor_show(void)
     for(unsigned dy=14;dy<16;dy++)for(unsigned dx=0;dx<10;dx++)
         fb[(uint64_t)(8+y*16+dy)*boot->stride+8+x*12+dx]=rgb(197,242,222);
 }
+void console64_cursor(int visible){if(visible)cursor_show();else cursor_hide();}
 static void advance(void)
 {
     x=0;if(++y<rows)return;

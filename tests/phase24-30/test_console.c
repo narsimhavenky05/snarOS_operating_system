@@ -25,6 +25,7 @@ int main(void)
         .stride=STRIDE,.pixel_format=BOOT64_RGBX,.fb_size=sizeof fb};
     for(unsigned i=0;i<STRIDE*H;i++)fb[i]=0xdeadbeef;
     console64_init(&b);assert(cursor(0,0));
+    console64_cursor(0);assert(!cursor(0,0));console64_cursor(1);assert(cursor(0,0));
     assert(fb[0]==0x0026160c);
     uint64_t shapes[95];
     for(unsigned i=32;i<=126;i++){

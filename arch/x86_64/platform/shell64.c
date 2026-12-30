@@ -4,6 +4,8 @@
 #include "pmm64.h"
 #include "serial64.h"
 #include "storage64.h"
+#include "shell51.h"
+static struct history51 history;
 static int equal(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
 static void execute(char *line)
 {
@@ -12,7 +14,7 @@ static void execute(char *line)
     while(*arg==' ')arg++;
     if(!*line)return;
     serial64_write("SNAROS P30 CMD ");serial64_write(line);serial64_write("\n");
-    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat stat cd pwd mkdir rmdir touch write append rm cp mv\n");
+    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat stat cd pwd mkdir rmdir touch write append rm cp mv\n          history tree exit shutdown reboot\n");
     else if(equal(line,"mem")){
         struct pmm64_stats s;uint64_t f=irq64_save();int ok=pmm64_stats(pmm64_boot_state(),&s);irq64_restore(f);
         if(ok){console64_write("Free frames: ");console64_number(s.free_frames);console64_write("\nAllocated frames: ");console64_number(s.allocated_frames);console64_write("\n");}
@@ -32,20 +34,50 @@ static void execute(char *line)
     else if(equal(line,"cd"))storage64_cd(arg);
     else if(equal(line,"pwd"))storage64_pwd();
     else if(equal(line,"mkdir")||equal(line,"rmdir")||equal(line,"touch")||equal(line,"write")||equal(line,"append")||equal(line,"rm"))storage64_mutate(line,arg);
-    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 50\n");
+    else if(equal(line,"history")){
+        for(unsigned i=0;i<history.count;i++){
+            console64_number(i+1);console64_write("  ");console64_write(history.lines[i]);console64_char('\n');
+        }
+    }
+    else if(equal(line,"tree"))storage64_tree(arg);
+    else if(equal(line,"exit")||equal(line,"shutdown")||equal(line,"reboot")){
+        if(*arg){console64_write("No arguments expected.\n");return;}
+        if(!storage64_sync()){console64_write("Flush failed. Power request cancelled.\n");return;}
+        unsigned action=equal(line,"reboot")?17u:16u;
+        serial64_write(action==17?"SNAROS P51 REBOOT\n":"SNAROS P51 SHUTDOWN\n");
+        __asm__ volatile("outl %0,$0xf4"::"a"(action):"memory");
+        console64_write("Use the QEMU make run launcher.\n");
+    }
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 51\n");
     else console64_write("Unknown command. Try help.\n");
 }
 void shell64_run(void)
 {
-    char line[128];unsigned n=0;
-    console64_write("snarOS x86-64\nKernel shell - type help\n");
+    char line[128]={0};unsigned n=0;
+    console64_write(SHELL51_WELCOME);
     serial64_write("SNAROS P30 SHELL READY\n");
     console64_write("snarOS> ");
+    uint64_t last=timer64_ticks();int visible=1;
     for(;;){
         int c=keyboard64_get();
-        if(c<0){task64_sleep(1);continue;}
-        if(c=='\n'){console64_char('\n');line[n]=0;execute(line);n=0;console64_write("snarOS> ");}
-        else if(c=='\b'){if(n){n--;console64_char('\b');}}
+        if(c<0){
+            uint64_t now=timer64_ticks();
+            if(now-last>=50){last=now;visible=!visible;console64_cursor(visible);}
+            task64_sleep(1);continue;
+        }
+        last=timer64_ticks();visible=1;console64_cursor(1);
+        if(c=='\n'){
+            console64_char('\n');line[n]=0;
+            history51_add(&history,line);execute(line);n=0;line[0]=0;console64_write("snarOS> ");
+        }else if(c==KEY64_UP||c==KEY64_DOWN){
+            line[n]=0;
+            const char *item=history51_nav(&history,line,c==KEY64_UP);
+            if(item){
+                while(n){console64_char('\b');n--;}
+                while(item[n]){line[n]=item[n];console64_char(line[n]);n++;}
+                line[n]=0;
+            }
+        }else if(c=='\b'){if(n){n--;console64_char('\b');}}
         else if(c>=32&&c<=126&&n<sizeof line-1){line[n++]=(char)c;console64_char((char)c);}
     }
 }

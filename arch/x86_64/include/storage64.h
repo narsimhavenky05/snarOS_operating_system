@@ -53,6 +53,8 @@ uint64_t block64_hits(void);
 uint64_t block64_misses(void);
 void storage64_copy(char *,int);
 int storage64_boot(void);
+int storage64_sync(void);
+void storage64_tree(const char *);
 void storage64_info(void);
 void storage64_ls(const char *);
 void storage64_cat(const char *);
