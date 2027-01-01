@@ -54,7 +54,7 @@ MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P25 TIMER IRQ OK","SNAROS P25 TICKS ","SNAROS P26 GUARDED TASKS OK","SNAROS P27 PREEMPTION OK","SNAROS P27 SWITCHES ","SNAROS P28 SYNC OK","SNAROS P28 BLOCKS ",
     "SNAROS P31 RING3 OK","SNAROS P32 ADDRESS ISOLATION OK","SNAROS P33 SYSCALLS OK","SNAROS P34 ELF64 LOAD OK","SNAROS P35 PROCESS REAP OK",
     "SNAROS P36 PCI DISCOVERY OK","SNAROS P37 BLOCK DEVICE OK","SNAROS P38 VIRTIO READ OK",
-    "SNAROS P39 VFS DIRECTORY OK","SNAROS P40 FAT32 CHAIN OK","SNAROS P40 DISK ELF EXEC OK",
+    "SNAROS P39 VFS DIRECTORY OK","SNAROS P40 FAT32 CHAIN OK","SNAROS P61 FAT32 RANGE READ OK","SNAROS P40 DISK ELF EXEC OK",
     "SNAROS P41 PARTITION OK","SNAROS P42 WRITABLE BLOCK READY","SNAROS P43 FAT32 MUTATION READY",
     "SNAROS P18 GOP OK")+SUCCESS_MARKERS+("SNAROS P30 SHELL READY",)
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
@@ -153,7 +153,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                     if "return" in response:return response["return"]
             command("qmp_capabilities")
             cases=[
-                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version run disk ls cat stat"]),
+                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version run disk ls cat wc crc32 stat"]),
                 (["e","c","h","o","spc","o","x","backspace","k","ret"],["SNAROS P30 CMD echo","\nok\n"]),
                 (["m","e","m","ret"],["SNAROS P30 CMD mem","Free frames: "]),
                 (["t","i","m","e","ret"],["SNAROS P30 CMD time","Timer ticks: "]),
@@ -172,7 +172,9 @@ def shell_smoke(sockpath,log,proc,persisted=False):
             test_cmd("echo recall","\nrecall\n")
             cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
             test_cmd("history","echo recall")
-            test_cmd("version","snarOS x86-64 UEFI - phase 55")
+            test_cmd("version","snarOS x86-64 UEFI - phase 61")
+            test_cmd("wc /readme.txt","Lines: 1 Words: 3 Bytes: 23")
+            test_cmd("crc32 /readme.txt","CRC32: 6e31ae18")
             cases.append((["e","c","o","left","h","end","spc","x","ret"],["SNAROS P30 CMD echo","\nx\n"]))
             cases.append((["c","a","t","spc","slash","r","e","a","tab","ret"],["snarOS storage online."]))
             cases.append((["e","c","h","o","spc","a","semicolon","p","w","d","ret"],["\na\n","SNAROS P30 CMD pwd"]))

@@ -69,6 +69,11 @@ int storage64_boot(void)
     kfree(p);
     if(!ok||vfs64_lookup("/docs/missing.txt",&n)||vfs64_lookup("/../readme.txt",&n))return 0;
     serial64_write("SNAROS P40 FAT32 CHAIN OK\n");
+    /* Independently prove unaligned access spanning fragmented disk sectors. */
+    if(!vfs64_lookup("/docs/chain.txt",&n)||!vfs64_read_range(&n,509,b,12))return 0;
+    for(unsigned i=0;i<12;i++)if(b[i]!=(uint8_t)('A'+(509+i)%26))return 0;
+    if(!vfs64_read_range(&n,n.size,0,0)||vfs64_read_range(&n,n.size,b,1))return 0;
+    serial64_write("SNAROS P61 FAT32 RANGE READ OK\n");
     uint64_t status;if(!launch_path("/bin/hello.elf",&status)||status!=42)return 0;
     serial64_write("SNAROS P40 DISK ELF EXEC OK\n");
     if(vfs64_partition())serial64_write("SNAROS P41 PARTITION OK\n");
@@ -238,3 +243,70 @@ void storage64_tree(const char *arg)
 }
 
 const char *storage64_cwd(void){return cwd;}
+
+/* Read a bounded, binary-safe snapshot of a regular file. */
+static uint8_t *file_snapshot(const char *arg,uint32_t *size)
+{
+    char path[VFS64_PATH_LIMIT+1];
+    struct vfs64_node n;
+    if(!*arg||!vfs64_resolve(cwd,arg,path)||!vfs64_lookup(path,&n)||
+       n.directory||n.size>VFS64_FILE_LIMIT)return 0;
+    uint8_t *data=kmalloc(n.size?n.size:1);
+    if(!data)return 0;
+    if(!vfs64_read(&n,data,n.size)){kfree(data);return 0;}
+    *size=n.size;
+    return data;
+}
+
+int storage64_measure(const char *arg,struct storage64_counts *result)
+{
+    if(!arg||!result)return 0;
+    struct storage64_counts counts={0};
+    uint8_t *data=file_snapshot(arg,&counts.bytes);
+    if(!data)return 0;
+    unsigned in_word=0;
+    for(uint32_t i=0;i<counts.bytes;i++){
+        unsigned c=data[i];
+        if(c=='\n')counts.lines++;
+        if(c==' '||(c>=9&&c<=13))in_word=0;
+        else if(!in_word){counts.words++;in_word=1;}
+    }
+    kfree(data);
+    *result=counts;
+    return 1;
+}
+
+void storage64_wc(const char *arg)
+{
+    struct storage64_counts counts;
+    if(!storage64_measure(arg,&counts)){console64_write("Cannot count file.\n");return;}
+    console64_write("Lines: ");console64_number(counts.lines);
+    console64_write(" Words: ");console64_number(counts.words);
+    console64_write(" Bytes: ");console64_number(counts.bytes);console64_char('\n');
+}
+
+/* IEEE CRC-32, for detecting accidental corruption, not authentication. */
+int storage64_crc32(const char *arg,uint32_t *result)
+{
+    if(!arg||!result)return 0;
+    uint32_t size;
+    uint8_t *data=file_snapshot(arg,&size);
+    if(!data)return 0;
+    uint32_t crc=~0u;
+    for(uint32_t i=0;i<size;i++){
+        crc^=data[i];
+        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xedb88320u:0u);
+    }
+    kfree(data);
+    *result=~crc;
+    return 1;
+}
+void storage64_checksum(const char *arg)
+{
+    uint32_t crc;
+    if(!storage64_crc32(arg,&crc)){console64_write("Cannot checksum file.\n");return;}
+    static const char hex[]="0123456789abcdef";
+    console64_write("CRC32: ");
+    for(int shift=28;shift>=0;shift-=4)console64_char(hex[(crc>>(unsigned)shift)&15]);
+    console64_char('\n');
+}

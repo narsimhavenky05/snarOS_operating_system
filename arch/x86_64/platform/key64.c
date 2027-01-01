@@ -10,6 +10,7 @@ char key64_decode(struct key64 *k,unsigned byte)
     unsigned code=byte&127,up=byte&128;
     if(k->extended){
         k->extended=0;
+        if(code==0x1d){if(up)k->ctrl&=~2u;else k->ctrl|=2u;return 0;}
         if(up)return 0;
         if(code==0x4b)return KEY64_LEFT;
         if(code==0x4d)return KEY64_RIGHT;
@@ -22,10 +23,21 @@ char key64_decode(struct key64 *k,unsigned byte)
         if(code==0x35)return '/';
         return 0;
     }
+    if(code==0x1d){if(up)k->ctrl&=~1u;else k->ctrl|=1u;return 0;}
     if(code==0x2a||code==0x36){unsigned bit=code==0x2a?1:2;if(up)k->shift&=~bit;else k->shift|=bit;return 0;}
     if(code==0x3a){if(!up&&!k->caps_down)k->caps^=1;k->caps_down=!up;return 0;}
     if(code==0x45){if(!up&&!k->num_down)k->num^=1;k->num_down=!up;return 0;}
     if(up)return 0;
+    if(k->ctrl){
+        switch(code){
+        case 0x1e:return KEY64_HOME;
+        case 0x12:return KEY64_END;
+        case 0x16:return KEY64_KILL_LINE;
+        case 0x25:return KEY64_KILL_END;
+        case 0x11:return KEY64_KILL_WORD;
+        default:return 0;
+        }
+    }
     if(code>=0x47&&code<=0x53){
         static const char pad[]="789-456+1230.";
         if(code==0x4a||code==0x4e||(!!k->shift^k->num))return pad[code-0x47];
