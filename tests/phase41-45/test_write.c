@@ -72,9 +72,20 @@ static void fd_tests(void)
 }
 static char message[256];
 static int chain,empty;
-void console64_char(char c){(void)c;}
-void console64_write(const char *s){chain|=!strcmp(s,"CHAIN.TXT");empty|=!strcmp(s,"EMPTY.TXT");snprintf(message,sizeof message,"%s",s);}
+static char screen[66000];
+static size_t shown;
+static int capturing;
+static void capture(void){capturing=1;shown=0;screen[0]=0;}
+void console64_char(char c){
+    if(capturing){assert(shown+1<sizeof screen);screen[shown++]=c;screen[shown]=0;}
+}
+void console64_number(uint64_t value){
+    char digits[32];snprintf(digits,sizeof digits,"%llu",(unsigned long long)value);
+    for(char *p=digits;*p;p++)console64_char(*p);
+}
+void console64_write(const char *s){for(const char *p=s;*p;p++)console64_char(*p);chain|=!strcmp(s,"CHAIN.TXT");empty|=!strcmp(s,"EMPTY.TXT");snprintf(message,sizeof message,"%s",s);}
 #include "../phase52-55/shell_checks.h"
+#include "../phase63-70/file_checks.h"
 int main(int argc,char **argv)
 {
     assert(argc==4);size_t bytes,elfsize;uint8_t *b=read_file(argv[1],&bytes),*elf=read_file(argv[2],&elfsize);
@@ -145,7 +156,7 @@ int main(int argc,char **argv)
     assert(fat64_remove(&f,"/CACHED.TXT",0)&&!fat64_lookup(&f,"/CACHED.TXT",&n));
     block64_cache_start(0);
     puts("PASS: sector cache hit, update and delete invalidation");
-    assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();checks55();
+    assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();checks55();check70();
     struct storage64_counts counts={0};
     assert(storage64_measure("/README.TXT",&counts)&&counts.lines==1&&counts.words==3&&counts.bytes==23);
     assert(storage64_measure("/DOCS/EMPTY.TXT",&counts)&&!counts.lines&&!counts.words&&!counts.bytes);

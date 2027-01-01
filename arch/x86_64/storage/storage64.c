@@ -113,21 +113,6 @@ void storage64_stat(const char *path)
     console64_write(n.name);console64_write(n.directory?" directory\n":" file, ");
     if(!n.directory){console64_number(n.size);console64_write(" bytes\n");}
 }
-void storage64_cat(const char *path)
-{
-    struct vfs64_node n;
-    char full[VFS64_PATH_LIMIT+1];
-    if(!vfs64_resolve(cwd,path,full)||!vfs64_lookup(full,&n)){console64_write("Path not found.\n");return;}
-    if(n.directory||n.size>4096){console64_write("Cannot read text (max 4096 bytes).\n");return;}
-    uint8_t *p=kmalloc(n.size?n.size:1);if(!p){console64_write("Out of memory.\n");return;}
-    if(!vfs64_read(&n,p,n.size))console64_write("Read failed.\n");
-    else{
-        for(unsigned i=0;i<n.size;i++){unsigned c=p[i];console64_char(c=='\n'||(c>=32&&c<=126)?(char)c:'?');}
-        if(n.size&&p[n.size-1]!='\n')console64_char('\n');
-    }
-    kfree(p);
-}
-
 void storage64_pwd(void){console64_write(cwd);console64_char('\n');}
 void storage64_cd(const char *p)
 {
@@ -202,15 +187,34 @@ int storage64_sync(void)
 }
 /* Queue directory paths off the kernel stack. A corrupt tree cannot recurse forever. */
 struct tree_item {char path[VFS64_PATH_LIMIT+1];unsigned depth;};
-struct tree_walk {struct tree_item dirs[64];unsigned current,total,printed,truncated;};
+static char fold70(char c){return c>='a'&&c<='z'?c-32:c;}
+static int contains70(const char *name,const char *pattern)
+{
+    for(;*name;name++){
+        unsigned i=0;
+        while(pattern[i]&&name[i]&&fold70(name[i])==fold70(pattern[i]))i++;
+        if(!pattern[i])return 1;
+    }
+    return 0;
+}
+struct tree_walk {const char *pattern;struct tree_item dirs[64];unsigned current,total,printed,truncated;};
 static __attribute__((used)) int tree_visit(void *ptr,const struct vfs64_node *node)
 {
     struct tree_walk *w=ptr;
     struct tree_item *dir=&w->dirs[w->current];
     if(w->printed>=256){w->truncated=1;return 0;}
     w->printed++;
-    console64_write("  |- ");console64_write(node->name);
-    console64_write(node->directory?"/\n":"\n");
+    if(w->pattern){
+        if(contains70(node->name,w->pattern)){
+            console64_write(dir->path);
+            if(dir->path[1])console64_char('/');
+            console64_write(node->name);
+            console64_write(node->directory?"/\n":"\n");
+        }
+    }else{
+        console64_write("  |- ");console64_write(node->name);
+        console64_write(node->directory?"/\n":"\n");
+    }
     if(node->directory){
         unsigned n=length(dir->path),extra=n>1;
         if(w->total>=64||dir->depth>=8||n+extra+length(node->name)>VFS64_PATH_LIMIT){
@@ -224,7 +228,7 @@ static __attribute__((used)) int tree_visit(void *ptr,const struct vfs64_node *n
     }
     return 1;
 }
-void storage64_tree(const char *arg)
+static void walk70(const char *arg,const char *pattern)
 {
     struct tree_walk *w=kcalloc(1,sizeof *w);
     if(!w){console64_write("Out of memory.\n");return;}
@@ -234,10 +238,10 @@ void storage64_tree(const char *arg)
     }
     vfs64_visit_fn visit;
     __asm__ volatile("leaq tree_visit(%%rip),%0":"=r"(visit));
-    w->total=1;
+    w->pattern=pattern;w->total=1;
     while(w->current<w->total){
         const char *path=w->dirs[w->current].path;
-        console64_write(path);console64_char('\n');
+        if(!pattern){console64_write(path);console64_char('\n');}
         if(!vfs64_list(path,visit,w)){
             if(!w->truncated)console64_write("Directory read failed.\n");
             break;
@@ -250,38 +254,6 @@ void storage64_tree(const char *arg)
 
 const char *storage64_cwd(void){return cwd;}
 
-/* Read a bounded, binary-safe snapshot of a regular file. */
-static uint8_t *file_snapshot(const char *arg,uint32_t *size)
-{
-    char path[VFS64_PATH_LIMIT+1];
-    struct vfs64_node n;
-    if(!*arg||!vfs64_resolve(cwd,arg,path)||!vfs64_lookup(path,&n)||
-       n.directory||n.size>VFS64_FILE_LIMIT)return 0;
-    uint8_t *data=kmalloc(n.size?n.size:1);
-    if(!data)return 0;
-    if(!vfs64_read(&n,data,n.size)){kfree(data);return 0;}
-    *size=n.size;
-    return data;
-}
-
-int storage64_measure(const char *arg,struct storage64_counts *result)
-{
-    if(!arg||!result)return 0;
-    struct storage64_counts counts={0};
-    uint8_t *data=file_snapshot(arg,&counts.bytes);
-    if(!data)return 0;
-    unsigned in_word=0;
-    for(uint32_t i=0;i<counts.bytes;i++){
-        unsigned c=data[i];
-        if(c=='\n')counts.lines++;
-        if(c==' '||(c>=9&&c<=13))in_word=0;
-        else if(!in_word){counts.words++;in_word=1;}
-    }
-    kfree(data);
-    *result=counts;
-    return 1;
-}
-
 void storage64_wc(const char *arg)
 {
     struct storage64_counts counts;
@@ -291,22 +263,6 @@ void storage64_wc(const char *arg)
     console64_write(" Bytes: ");console64_number(counts.bytes);console64_char('\n');
 }
 
-/* IEEE CRC-32, for detecting accidental corruption, not authentication. */
-int storage64_crc32(const char *arg,uint32_t *result)
-{
-    if(!arg||!result)return 0;
-    uint32_t size;
-    uint8_t *data=file_snapshot(arg,&size);
-    if(!data)return 0;
-    uint32_t crc=~0u;
-    for(uint32_t i=0;i<size;i++){
-        crc^=data[i];
-        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xedb88320u:0u);
-    }
-    kfree(data);
-    *result=~crc;
-    return 1;
-}
 void storage64_checksum(const char *arg)
 {
     uint32_t crc;
@@ -315,4 +271,17 @@ void storage64_checksum(const char *arg)
     console64_write("CRC32: ");
     for(int shift=28;shift>=0;shift-=4)console64_char(hex[(crc>>(unsigned)shift)&15]);
     console64_char('\n');
+}
+
+void storage64_tree(const char *arg){walk70(arg,0);}
+void storage64_find(const char *arg)
+{
+    char dir[128];
+    unsigned n=0;
+    while(arg[n]&&arg[n]!=' '&&n<127){dir[n]=arg[n];n++;}
+    dir[n]=0;
+    const char *pattern=arg+n;
+    while(*pattern==' ')pattern++;
+    if(!n||!*pattern){console64_write("Use find directory name.\n");return;}
+    walk70(dir,pattern);
 }

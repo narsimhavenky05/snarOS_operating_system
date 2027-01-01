@@ -1,6 +1,9 @@
 """Run only after the current host, QEMU and expected-fault tests succeed."""
 from pathlib import Path
 import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from phase63_70 import CHECKS, proof
 
 def summary(build):
     host = {group: (build / f"host-{group}.log").read_text(errors="replace").splitlines()
@@ -16,22 +19,29 @@ def summary(build):
         (61, "Range reads", "PASS: Phase 61 exact FAT32/VFS byte ranges, fragmented boundaries, EOF, invalid ranges, read failures and corruption"),
         (62, "Buffered streams", "PHASE 62 BUFFERED STREAM HOST PASS"),
     ]
+    tests.extend((num, title, f"PASS: Phase {num} {title}") for num, (title, _) in CHECKS.items())
     markers = {61: "SNAROS P61 FAT32 RANGE READ OK", 62: "SNAROS P62 BUFFERED STREAM OK"}
     missing = []
-    for phase, label, proof in tests:
-        group = "36-40" if phase >= 61 else "41-45"
-        if proof not in host[group]:
+    for phase, label, evidence in tests:
+        group = "36-40" if phase in markers else "41-45"
+        if evidence not in host[group]:
             missing.append(f"Phase {phase} host test in host-{group}.log")
         if phase in markers:
             for ram, lines in boots.items():
                 if markers[phase] not in lines:
                     missing.append(f"Phase {phase} boot check in serial-{ram}.log")
+    for ram, lines in boots.items():
+        serial = "\n".join(lines)
+        for num, (_, checks) in CHECKS.items():
+            for command, output in checks:
+                if proof(command, output) not in serial:
+                    missing.append(f"Phase {num} {command} in serial-{ram}.log")
     if missing:
         raise SystemExit("FAIL: missing test evidence\n" + "\n".join(missing))
     for phase, label, _ in tests:
-        scope = "host + QEMU 128M/512M" if phase in markers else "host"
+        scope = "host + QEMU 128M/512M" if phase >= 61 else "host"
         print(f"PHASE {phase} {label} PASS ({scope})")
-    print("snarOS REGRESSION PASS THROUGH PHASE 62")
+    print("snarOS REGRESSION PASS THROUGH PHASE 70")
 
 if __name__ == "__main__":
     summary(Path(sys.argv[1]))

@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode=True
 import phase46_disk as safety
+from phase63_70 import CHECKS, proof
 import os
 from pathlib import Path
 import re
@@ -172,7 +173,10 @@ def shell_smoke(sockpath,log,proc,persisted=False):
             test_cmd("echo recall","\nrecall\n")
             cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
             test_cmd("history","echo recall")
-            test_cmd("version","snarOS x86-64 UEFI - phase 61")
+            test_cmd("version","snarOS x86-64 UEFI - phase 70")
+            for _, checks in CHECKS.values():
+                for line, output in checks:
+                    test_cmd(line, proof(line, output))
             test_cmd("wc /readme.txt","Lines: 1 Words: 3 Bytes: 23")
             test_cmd("crc32 /readme.txt","CRC32: 6e31ae18")
             cases.append((["e","c","o","left","h","end","spc","x","ret"],["SNAROS P30 CMD echo","\nx\n"]))
