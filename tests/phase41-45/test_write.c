@@ -155,6 +155,14 @@ int main(int argc,char **argv)
     assert(storage64_measure("/COUNT.TXT",&counts)&&counts.lines==1&&counts.words==4&&counts.bytes==sizeof sample);
     assert(vfs64_remove("/COUNT.TXT",0)&&!allocations);
     puts("PASS: Phase 59 file line, word and byte counts");
+    uint32_t crc=0;
+    assert(vfs64_create("/CRC.TXT","123456789",9));
+    assert(storage64_crc32("/CRC.TXT",&crc)&&crc==0xcbf43926u);
+    assert(storage64_crc32("/DOCS/EMPTY.TXT",&crc)&&crc==0);
+    assert(!storage64_crc32("/DOCS",&crc)&&!storage64_crc32("/MISSING",&crc)&&!storage64_crc32("",&crc));
+    assert(vfs64_write("/CRC.TXT","123456788",9)&&storage64_crc32("/CRC.TXT",&crc)&&crc!=0xcbf43926u);
+    assert(vfs64_remove("/CRC.TXT",0)&&!allocations);
+    puts("PASS: Phase 60 IEEE CRC32 known vector, empty file, changed data and invalid paths");
     storage64_tree("/docs");assert(chain&&empty&&!allocations);
     storage64_tree("/README.TXT");assert(!strcmp(message,"Not a directory.\n")&&!allocations);
     puts("PASS: descriptor ownership, seek, bad pointers, limits, close commit, reaper discard");

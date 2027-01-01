@@ -75,7 +75,7 @@ done:
 static int script(const char *arg);
 static int allowed(const char *s)
 {
-    return is(s,"wc")||is(s,"echo")||is(s,"pwd")||is(s,"cat")||is(s,"ls")||is(s,"stat")||
+    return is(s,"crc32")||is(s,"wc")||is(s,"echo")||is(s,"pwd")||is(s,"cat")||is(s,"ls")||is(s,"stat")||
            is(s,"tree")||is(s,"time")||is(s,"version")||is(s,"help")||is(s,"mem")||is(s,"ps");
 }
 /* Parse twice so a malformed tail never executes an earlier command. */

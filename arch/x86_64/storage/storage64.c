@@ -279,3 +279,29 @@ void storage64_wc(const char *arg)
     console64_write(" Words: ");console64_number(counts.words);
     console64_write(" Bytes: ");console64_number(counts.bytes);console64_char('\n');
 }
+
+/* IEEE CRC-32, for detecting accidental corruption, not authentication. */
+int storage64_crc32(const char *arg,uint32_t *result)
+{
+    if(!arg||!result)return 0;
+    uint32_t size;
+    uint8_t *data=file_snapshot(arg,&size);
+    if(!data)return 0;
+    uint32_t crc=~0u;
+    for(uint32_t i=0;i<size;i++){
+        crc^=data[i];
+        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xedb88320u:0u);
+    }
+    kfree(data);
+    *result=~crc;
+    return 1;
+}
+void storage64_checksum(const char *arg)
+{
+    uint32_t crc;
+    if(!storage64_crc32(arg,&crc)){console64_write("Cannot checksum file.\n");return;}
+    static const char hex[]="0123456789abcdef";
+    console64_write("CRC32: ");
+    for(int shift=28;shift>=0;shift-=4)console64_char(hex[(crc>>(unsigned)shift)&15]);
+    console64_char('\n');
+}

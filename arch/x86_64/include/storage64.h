@@ -58,6 +58,8 @@ void storage64_tree(const char *);
 struct storage64_counts {uint32_t lines,words,bytes;};
 int storage64_measure(const char *,struct storage64_counts *);
 void storage64_wc(const char *);
+int storage64_crc32(const char *,uint32_t *);
+void storage64_checksum(const char *);
 void storage64_info(void);
 void storage64_ls(const char *);
 void storage64_cat(const char *);
