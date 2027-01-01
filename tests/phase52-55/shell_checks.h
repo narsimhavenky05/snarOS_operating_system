@@ -24,6 +24,13 @@ static void checks55(void)
     edit55_replace(&e,"ls /do");edit55_key(&e,'\t');assert(!strcmp(e.text,"ls /DOCS/"));
     for(unsigned i=0;i<200;i++)edit55_key(&e,'z');
     assert(e.len==127&&e.pos==127&&!e.text[127]);
+    input55("echo > /blank.txt");
+    struct vfs64_node blank;char one[4]={0};
+    assert(vfs64_lookup("/BLANK.TXT",&blank)&&blank.size==1&&vfs64_read(&blank,one,sizeof one)&&one[0]=='\n');
+    input55("echo bad > /blank.txt; cat > /other.txt");
+    input55("echo bad > /blank.txt; pwd extra > /other.txt");
+    assert(vfs64_lookup("/BLANK.TXT",&blank)&&blank.size==1&&!vfs64_lookup("/OTHER.TXT",&blank));
+    assert(vfs64_remove("/BLANK.TXT",0));
     input55("echo one; echo two");assert(calls==2&&!strcmp(last_cmd,"echo two"));
     input55("echo first > a.txt; echo second >> a.txt");
     input55("echo lost > a.txt; echo bad >>> b.txt");

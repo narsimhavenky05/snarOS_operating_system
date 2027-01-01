@@ -16,6 +16,12 @@ static char *trim(char *s)
     while(n&&s[n-1]==' ')s[--n]=0;
     return s;
 }
+static const char *args55(const char *cmd)
+{
+    while(*cmd&&*cmd!=' ')cmd++;
+    while(*cmd==' ')cmd++;
+    return cmd;
+}
 static int path55(const char *arg,char *path)
 {
     return *arg&&vfs64_resolve(storage64_cwd(),arg,path);
@@ -39,14 +45,13 @@ static int redirect(const char *cmd,const char *dest,int append)
     unsigned n=0;
     int ok=0;
     if(is(cmd,"cat")){
-        const char *src=cmd+3;
-        while(*src==' ')src++;
+        const char *src=args55(cmd);
         if(!read55(src,text,&n))goto done;
         for(unsigned i=0;i<n;i++)
             if(text[i]!='\n'&&(text[i]<32||text[i]>126))text[i]='?';
         if(n&&text[n-1]!='\n')text[n++]='\n';
     }else{
-        const char *src=is(cmd,"pwd")?storage64_cwd():cmd+4;
+        const char *src=is(cmd,"pwd")?storage64_cwd():args55(cmd);
         while(*src==' ')src++;
         while(*src)text[n++]=*src++;
         text[n++]='\n';
@@ -102,6 +107,8 @@ static int parse(const char *line,int in_script,int run)
             dest=trim(dest);
             char path[VFS64_PATH_LIMIT+1];
             if(!(is(cmd,"echo")||is(cmd,"pwd")||is(cmd,"cat"))||
+               (is(cmd,"pwd")&&*args55(cmd))||
+               (is(cmd,"cat")&&!*args55(cmd))||
                !path55(dest,path)||!path[1])return 0;
             if(run&&!redirect(cmd,dest,append)){
                 console64_write("Redirection failed.\n");return 0;
@@ -144,6 +151,7 @@ done:
 }
 void shell55_line(char *line)
 {
+    if(size55(line)>127){console64_write("Command exceeds 127 characters.\n");return;}
     char *s=trim(line);
     if(!parse(s,0,0)||!parse(s,0,1))console64_write("Check shell syntax, script or command limits.\n");
 }
