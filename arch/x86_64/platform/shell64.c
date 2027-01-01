@@ -49,7 +49,7 @@ void shell55_builtin(char *line)
         __asm__ volatile("outl %0,$0xf4"::"a"(action):"memory");
         console64_write("Use the QEMU make run launcher.\n");
     }
-    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 56\n");
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 57\n");
     else console64_write("Unknown command. Try help.\n");
 }
 void shell64_run(void)

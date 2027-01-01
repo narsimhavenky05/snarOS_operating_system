@@ -88,7 +88,15 @@ static int parse(const char *line,int in_script,int run)
         if(++count>8)return 0;
         while(*line){
             char c=*line++;
-            if(c=='\''){quote=!quote;continue;}
+            if(c=='\\'&&quote!='\''){
+                if(!*line||n>=127)return 0;
+                buf[n++]=*line++;
+                continue;
+            }
+            if(c=='\''||c=='"'){
+                if(!quote){quote=(unsigned)c;continue;}
+                if(quote==(unsigned)c){quote=0;continue;}
+            }
             if(!quote&&c==';'){if(!*line)return 0;break;}
             if(!quote&&(c=='|'||c=='&'||c=='<'))return 0;
             if(!quote&&c=='>'){

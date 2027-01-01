@@ -172,7 +172,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
             test_cmd("echo recall","\nrecall\n")
             cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
             test_cmd("history","echo recall")
-            test_cmd("version","snarOS x86-64 UEFI - phase 56")
+            test_cmd("version","snarOS x86-64 UEFI - phase 57")
             cases.append((["e","c","o","left","h","end","spc","x","ret"],["SNAROS P30 CMD echo","\nx\n"]))
             cases.append((["c","a","t","spc","slash","r","e","a","tab","ret"],["snarOS storage online."]))
             cases.append((["e","c","h","o","spc","a","semicolon","p","w","d","ret"],["\na\n","SNAROS P30 CMD pwd"]))

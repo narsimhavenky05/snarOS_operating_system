@@ -31,6 +31,14 @@ static void checks55(void)
     input55("echo bad > /blank.txt; pwd extra > /other.txt");
     assert(vfs64_lookup("/BLANK.TXT",&blank)&&blank.size==1&&!vfs64_lookup("/OTHER.TXT",&blank));
     assert(vfs64_remove("/BLANK.TXT",0));
+    input55("echo \"one; two\" > /quoted.txt");
+    input55("echo three\\;four >> /quoted.txt");
+    input55("echo broken > /quoted.txt; echo \"open");
+    input55("echo broken > /quoted.txt; echo trailing\\");
+    char quoted[64];struct vfs64_node q;
+    assert(vfs64_lookup("/QUOTED.TXT",&q)&&q.size==20&&vfs64_read(&q,quoted,sizeof quoted));
+    assert(!memcmp(quoted,"one; two\nthree;four\n",20));
+    assert(vfs64_remove("/QUOTED.TXT",0));
     input55("echo one; echo two");assert(calls==2&&!strcmp(last_cmd,"echo two"));
     input55("echo first > a.txt; echo second >> a.txt");
     input55("echo lost > a.txt; echo bad >>> b.txt");
