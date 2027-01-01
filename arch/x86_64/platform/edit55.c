@@ -82,6 +82,22 @@ static void complete(struct edit55 *e)
 }
 void edit55_key(struct edit55 *e,int c)
 {
+    if(c==KEY64_KILL_LINE){edit55_replace(e,"");return;}
+    if(c==KEY64_KILL_END){
+        unsigned old=e->len;
+        e->text[e->pos]=0;
+        e->len=e->pos;
+        for(unsigned i=e->pos;i<old;i++)console64_char(' ');
+        console64_move((int)e->pos-(int)old);
+        return;
+    }
+    if(c==KEY64_KILL_WORD){
+        unsigned start=e->pos;
+        while(start&&e->text[start-1]==' ')start--;
+        while(start&&e->text[start-1]!=' ')start--;
+        while(e->pos>start)edit55_key(e,'\b');
+        return;
+    }
     if(c=='\t'){complete(e);return;}
     if(c==KEY64_HOME){move(e,0);return;}
     if(c==KEY64_END){edit55_end(e);return;}

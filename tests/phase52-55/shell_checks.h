@@ -14,6 +14,17 @@ static void checks55(void)
     struct edit55 e={0};struct key64 k={0};
     assert(!key64_decode(&k,0xe0)&&key64_decode(&k,0x4b)==KEY64_LEFT);
     assert(!key64_decode(&k,0xe0)&&!key64_decode(&k,0xcb));
+    assert(!key64_decode(&k,0x1d)&&key64_decode(&k,0x1e)==KEY64_HOME);
+    assert(!key64_decode(&k,0xe0)&&!key64_decode(&k,0x1d));
+    assert(!key64_decode(&k,0x9d)&&key64_decode(&k,0x25)==KEY64_KILL_END);
+    assert(!key64_decode(&k,0xe0)&&!key64_decode(&k,0x9d)&&key64_decode(&k,0x1e)=='a');
+    edit55_replace(&e,"echo words tail");
+    edit55_key(&e,KEY64_KILL_WORD);
+    assert(!strcmp(e.text,"echo words ")&&e.pos==11);
+    edit55_key(&e,KEY64_HOME);edit55_key(&e,KEY64_RIGHT);
+    edit55_key(&e,KEY64_KILL_END);
+    assert(!strcmp(e.text,"e")&&e.pos==1&&e.len==1);
+    edit55_key(&e,KEY64_KILL_LINE);assert(!e.len&&!e.pos&&!e.text[0]);
     edit55_replace(&e,"eco");edit55_key(&e,KEY64_LEFT);edit55_key(&e,'h');
     assert(!strcmp(e.text,"echo")&&e.pos==3);
     edit55_key(&e,KEY64_HOME);edit55_key(&e,KEY64_DELETE);
