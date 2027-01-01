@@ -89,8 +89,8 @@ host-test: binaries $(DATA_IMAGE)
 	bash scripts/phase22-23-host-test.sh $(BUILD)
 	bash scripts/phase24-30-host-test.sh $(BUILD)
 	bash scripts/phase31-35-host-test.sh $(BUILD)
-	bash scripts/phase36-40-host-test.sh $(BUILD)
-	bash scripts/phase41-45-host-test.sh $(BUILD)
+	bash -o pipefail -c 'bash scripts/phase36-40-host-test.sh "$$1" 2>&1 | tee "$$1/host-36-40.log"' _ "$(BUILD)"
+	bash -o pipefail -c 'bash scripts/phase41-45-host-test.sh "$$1" 2>&1 | tee "$$1/host-41-45.log"' _ "$(BUILD)"
 	python3 tests/phase46-50/test_disk.py $(BUILD)
 	bash scripts/phase51-host-test.sh $(BUILD)
 regression: all audit host-test
@@ -120,6 +120,7 @@ regression: all audit host-test
 	@echo "PHASE 46-50 STORAGE REGRESSION PASS"
 	@echo "PHASE 51 SHELL REGRESSION PASS"
 	@echo "PHASE 52-55 SHELL REGRESSION PASS"
+	python3 scripts/phase62-summary.py "$(BUILD)"
 .PHONY: disk-check disk-recover
 disk-check: $(DATA_IMAGE)
 	python3 scripts/phase46_disk.py check $(DATA_IMAGE)

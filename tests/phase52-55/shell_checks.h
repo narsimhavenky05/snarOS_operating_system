@@ -25,6 +25,7 @@ static void checks55(void)
     edit55_key(&e,KEY64_KILL_END);
     assert(!strcmp(e.text,"e")&&e.pos==1&&e.len==1);
     edit55_key(&e,KEY64_KILL_LINE);assert(!e.len&&!e.pos&&!e.text[0]);
+    puts("PASS: Phase 58 Ctrl shortcuts");
     edit55_replace(&e,"eco");edit55_key(&e,KEY64_LEFT);edit55_key(&e,'h');
     assert(!strcmp(e.text,"echo")&&e.pos==3);
     edit55_key(&e,KEY64_HOME);edit55_key(&e,KEY64_DELETE);
@@ -42,6 +43,7 @@ static void checks55(void)
     input55("echo bad > /blank.txt; pwd extra > /other.txt");
     assert(vfs64_lookup("/BLANK.TXT",&blank)&&blank.size==1&&!vfs64_lookup("/OTHER.TXT",&blank));
     assert(vfs64_remove("/BLANK.TXT",0));
+    puts("PASS: Phase 56 redirection bounds");
     input55("echo \"one; two\" > /quoted.txt");
     input55("echo three\\;four >> /quoted.txt");
     input55("echo broken > /quoted.txt; echo \"open");
@@ -50,6 +52,7 @@ static void checks55(void)
     assert(vfs64_lookup("/QUOTED.TXT",&q)&&q.size==20&&vfs64_read(&q,quoted,sizeof quoted));
     assert(!memcmp(quoted,"one; two\nthree;four\n",20));
     assert(vfs64_remove("/QUOTED.TXT",0));
+    puts("PASS: Phase 57 shell quoting");
     input55("echo one; echo two");assert(calls==2&&!strcmp(last_cmd,"echo two"));
     input55("echo first > a.txt; echo second >> a.txt");
     input55("echo lost > a.txt; echo bad >>> b.txt");

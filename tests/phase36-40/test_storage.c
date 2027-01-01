@@ -1,4 +1,5 @@
 #include "stream64.h"
+#include "stream64_check.h"
 #include "storage64.h"
 #include "virtqueue64.h"
 #include "user64.h"
@@ -100,6 +101,7 @@ static void fat_tests(const char *image,const char *elf_path)
     assert(vfs64_lookup("/docs/empty.txt",&n)&&vfs64_read_range(&n,0,0,0)&&!vfs64_read_range(&n,0,part,1));
     assert(vfs64_lookup("/docs",&n)&&!vfs64_read_range(&n,0,0,0));
     puts("PASS: Phase 61 exact FAT32/VFS byte ranges, fragmented boundaries, EOF, invalid ranges, read failures and corruption");
+    assert(stream64_check());
     struct stream64 stream;
     size_t got;
     assert(!stream64_open(&stream,"/docs"));
