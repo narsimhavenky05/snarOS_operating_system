@@ -153,7 +153,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                     if "return" in response:return response["return"]
             command("qmp_capabilities")
             cases=[
-                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version run disk ls cat stat"]),
+                (["h","e","l","p","ret"],["SNAROS P30 CMD help","Commands: help mem time ps echo clear version run disk ls cat wc crc32 stat"]),
                 (["e","c","h","o","spc","o","x","backspace","k","ret"],["SNAROS P30 CMD echo","\nok\n"]),
                 (["m","e","m","ret"],["SNAROS P30 CMD mem","Free frames: "]),
                 (["t","i","m","e","ret"],["SNAROS P30 CMD time","Timer ticks: "]),
