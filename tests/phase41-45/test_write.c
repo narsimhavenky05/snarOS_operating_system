@@ -146,6 +146,15 @@ int main(int argc,char **argv)
     block64_cache_start(0);
     puts("PASS: sector cache hit, update and delete invalidation");
     assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();checks55();
+    struct storage64_counts counts={0};
+    assert(storage64_measure("/README.TXT",&counts)&&counts.lines==1&&counts.words==3&&counts.bytes==23);
+    assert(storage64_measure("/DOCS/EMPTY.TXT",&counts)&&!counts.lines&&!counts.words&&!counts.bytes);
+    assert(!storage64_measure("/DOCS",&counts)&&!storage64_measure("/MISSING",&counts)&&!storage64_measure("",&counts));
+    const unsigned char sample[]={ 'a',' ', 'b','\t','c','\n',0,'z' };
+    assert(vfs64_create("/COUNT.TXT",sample,sizeof sample));
+    assert(storage64_measure("/COUNT.TXT",&counts)&&counts.lines==1&&counts.words==4&&counts.bytes==sizeof sample);
+    assert(vfs64_remove("/COUNT.TXT",0)&&!allocations);
+    puts("PASS: Phase 59 file line, word and byte counts");
     storage64_tree("/docs");assert(chain&&empty&&!allocations);
     storage64_tree("/README.TXT");assert(!strcmp(message,"Not a directory.\n")&&!allocations);
     puts("PASS: descriptor ownership, seek, bad pointers, limits, close commit, reaper discard");

@@ -238,3 +238,44 @@ void storage64_tree(const char *arg)
 }
 
 const char *storage64_cwd(void){return cwd;}
+
+/* Read a bounded, binary-safe snapshot of a regular file. */
+static uint8_t *file_snapshot(const char *arg,uint32_t *size)
+{
+    char path[VFS64_PATH_LIMIT+1];
+    struct vfs64_node n;
+    if(!*arg||!vfs64_resolve(cwd,arg,path)||!vfs64_lookup(path,&n)||
+       n.directory||n.size>VFS64_FILE_LIMIT)return 0;
+    uint8_t *data=kmalloc(n.size?n.size:1);
+    if(!data)return 0;
+    if(!vfs64_read(&n,data,n.size)){kfree(data);return 0;}
+    *size=n.size;
+    return data;
+}
+
+int storage64_measure(const char *arg,struct storage64_counts *result)
+{
+    if(!arg||!result)return 0;
+    struct storage64_counts counts={0};
+    uint8_t *data=file_snapshot(arg,&counts.bytes);
+    if(!data)return 0;
+    unsigned in_word=0;
+    for(uint32_t i=0;i<counts.bytes;i++){
+        unsigned c=data[i];
+        if(c=='\n')counts.lines++;
+        if(c==' '||(c>=9&&c<=13))in_word=0;
+        else if(!in_word){counts.words++;in_word=1;}
+    }
+    kfree(data);
+    *result=counts;
+    return 1;
+}
+
+void storage64_wc(const char *arg)
+{
+    struct storage64_counts counts;
+    if(!storage64_measure(arg,&counts)){console64_write("Cannot count file.\n");return;}
+    console64_write("Lines: ");console64_number(counts.lines);
+    console64_write(" Words: ");console64_number(counts.words);
+    console64_write(" Bytes: ");console64_number(counts.bytes);console64_char('\n');
+}
