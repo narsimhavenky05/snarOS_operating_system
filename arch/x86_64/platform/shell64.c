@@ -15,7 +15,7 @@ void shell55_builtin(char *line)
     while(*arg==' ')arg++;
     if(!*line)return;
     serial64_write("SNAROS P30 CMD ");serial64_write(line);serial64_write("\n");
-    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat wc crc32 stat cd pwd mkdir rmdir touch write append rm cp mv\n          history tree exit shutdown reboot source\n          Tab completes names. Ctrl+A/E move; Ctrl+U/K/W erase. Use ; to chain and > or >> with echo, pwd, cat.\n");
+    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat wc crc32 stat cd pwd mkdir rmdir touch write append rm cp mv\n          head tail grep cmp hexdump strings find\n          history tree exit shutdown reboot source\n          Tab completes names. Ctrl+A/E move; Ctrl+U/K/W erase. Use ; to chain and > or >> with echo, pwd, cat.\n");
     else if(equal(line,"mem")){
         struct pmm64_stats s;uint64_t f=irq64_save();int ok=pmm64_stats(pmm64_boot_state(),&s);irq64_restore(f);
         if(ok){console64_write("Free frames: ");console64_number(s.free_frames);console64_write("\nAllocated frames: ");console64_number(s.allocated_frames);console64_write("\n");}
@@ -32,6 +32,13 @@ void shell55_builtin(char *line)
     else if(equal(line,"ls"))storage64_ls(arg);
     else if(equal(line,"crc32"))storage64_checksum(arg);
     else if(equal(line,"wc"))storage64_wc(arg);
+    else if(equal(line,"head"))storage64_lines(arg,0);
+    else if(equal(line,"tail"))storage64_lines(arg,1);
+    else if(equal(line,"grep"))storage64_grep(arg);
+    else if(equal(line,"cmp"))storage64_cmp(arg);
+    else if(equal(line,"hexdump"))storage64_hex(arg);
+    else if(equal(line,"strings"))storage64_strings(arg);
+    else if(equal(line,"find"))storage64_find(arg);
     else if(equal(line,"cat"))storage64_cat(arg);
     else if(equal(line,"stat"))storage64_stat(arg);
     else if(equal(line,"cd"))storage64_cd(arg);
@@ -51,7 +58,7 @@ void shell55_builtin(char *line)
         __asm__ volatile("outl %0,$0xf4"::"a"(action):"memory");
         console64_write("Use the QEMU make run launcher.\n");
     }
-    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 61\n");
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 70\n");
     else console64_write("Unknown command. Try help.\n");
 }
 void shell64_run(void)

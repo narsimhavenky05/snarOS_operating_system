@@ -56,7 +56,7 @@ static void complete(struct edit55 *e)
     for(char *p=start;*p;p++)if(*p==' '||*p=='>')word=p+1;
     struct match m={.prefix=word};
     if(word==start){
-        const char *p="help mem time ps echo clear version run disk ls cat wc crc32 stat cd pwd mkdir rmdir touch write append rm cp mv history tree exit shutdown reboot source";
+        const char *p="help mem time ps echo clear version run disk ls cat wc crc32 stat cd pwd mkdir rmdir touch write append rm cp mv history tree exit shutdown reboot source head tail grep cmp hexdump strings find";
         while(*p){
             unsigned n=0;
             while(p[n]&&p[n]!=' ')n++;
