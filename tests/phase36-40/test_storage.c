@@ -1,3 +1,4 @@
+#include "stream64.h"
 #include "storage64.h"
 #include "virtqueue64.h"
 #include "user64.h"
@@ -99,6 +100,36 @@ static void fat_tests(const char *image,const char *elf_path)
     assert(vfs64_lookup("/docs/empty.txt",&n)&&vfs64_read_range(&n,0,0,0)&&!vfs64_read_range(&n,0,part,1));
     assert(vfs64_lookup("/docs",&n)&&!vfs64_read_range(&n,0,0,0));
     puts("PASS: Phase 61 exact FAT32/VFS byte ranges, fragmented boundaries, EOF, invalid ranges, read failures and corruption");
+    struct stream64 stream;
+    size_t got;
+    assert(!stream64_open(&stream,"/docs"));
+    assert(stream64_open(&stream,"/docs/empty.txt")&&stream64_eof(&stream));
+    assert(stream64_read(&stream,0,0,&got)&&got==0);
+    assert(stream64_open(&stream,"/docs/chain.txt"));
+    assert(!stream64_read(&stream,0,1,&got)&&got==0);
+    assert(stream64_read(&stream,buf,1,&got)&&got==1&&buf[0]=='A');
+    reads=mock.reads;
+    assert(stream64_seek(&stream,1000)&&stream64_read(&stream,buf,24,&got));
+    assert(got==24&&mock.reads==reads);
+    assert(!stream64_seek(&stream,SIZE_MAX)&&stream.position==1024);
+    assert(stream64_seek(&stream,1023)&&stream64_read(&stream,buf,SIZE_MAX,&got));
+    assert(got==278&&stream64_eof(&stream));
+    for(unsigned i=0;i<got;i++)assert(buf[i]=='A'+(1023+i)%26);
+    assert(stream64_read(&stream,buf,10,&got)&&!got);
+    assert(stream64_seek(&stream,1024)&&!stream64_eof(&stream));
+    /* Cache holds the tail. A failed refill must invalidate it. */
+    struct fat64 layout;
+    assert(fat64_mount(&layout,&disk,0,disk.sectors));
+    mock.fail=layout.data+9-2;
+    assert(stream64_seek(&stream,0)&&!stream64_read(&stream,buf,1,&got));
+    assert(!got&&!stream.position&&!stream.buffer_length);
+    mock.fail=UINT64_MAX;
+    assert(stream64_read(&stream,buf,sizeof buf,&got)&&got==1301);
+    for(unsigned i=0;i<got;i++)assert(buf[i]=='A'+i%26);
+    stream64_close(&stream);
+    assert(!stream64_eof(&stream)&&!stream64_seek(&stream,0));
+    assert(!stream64_read(&stream,buf,1,&got)&&!got);
+    puts("PHASE 62 BUFFERED STREAM HOST PASS");
     free(copy);free(elf);free(data);
     puts("PASS: block bounds and errors, actual FAT32 fixture, 8.3 paths, fragment chain, cycles, bad clusters, exact disk ELF and VFS");
 }
