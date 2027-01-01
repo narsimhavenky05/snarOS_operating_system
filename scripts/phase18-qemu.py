@@ -54,7 +54,7 @@ MARKERS=PREAMBLE+("SNAROS P20 PMM MAP OK","SNAROS P20 PMM LIMIT BYTES ",
     "SNAROS P25 TIMER IRQ OK","SNAROS P25 TICKS ","SNAROS P26 GUARDED TASKS OK","SNAROS P27 PREEMPTION OK","SNAROS P27 SWITCHES ","SNAROS P28 SYNC OK","SNAROS P28 BLOCKS ",
     "SNAROS P31 RING3 OK","SNAROS P32 ADDRESS ISOLATION OK","SNAROS P33 SYSCALLS OK","SNAROS P34 ELF64 LOAD OK","SNAROS P35 PROCESS REAP OK",
     "SNAROS P36 PCI DISCOVERY OK","SNAROS P37 BLOCK DEVICE OK","SNAROS P38 VIRTIO READ OK",
-    "SNAROS P39 VFS DIRECTORY OK","SNAROS P40 FAT32 CHAIN OK","SNAROS P61 FAT32 RANGE READ OK","SNAROS P40 DISK ELF EXEC OK",
+    "SNAROS P39 VFS DIRECTORY OK","SNAROS P40 FAT32 CHAIN OK","SNAROS P61 FAT32 RANGE READ OK","SNAROS P62 BUFFERED STREAM OK","SNAROS P40 DISK ELF EXEC OK",
     "SNAROS P41 PARTITION OK","SNAROS P42 WRITABLE BLOCK READY","SNAROS P43 FAT32 MUTATION READY",
     "SNAROS P18 GOP OK")+SUCCESS_MARKERS+("SNAROS P30 SHELL READY",)
 FAULTS={1:(6,0),2:(0,0),3:(13,0x38)}
@@ -82,7 +82,7 @@ def check_fault(content,variant):
     for name in ("RIP","RSP","FRAME"):
         match=re.search(rf"(?m)^{name}=0x([0-9a-f]{{16}})$",content)
         if not match or not int(match[1],16):raise RuntimeError("Invalid panic "+name)
-    print(f"PASS: fatal variant {variant}; vector {vector}, error {error:#x}, diagnostic halt")
+    print(f"PASS: expected fault test {variant}, vector {vector}, expected error code {error:#x}, diagnostic halt")
 
 def check_normal(content):
     ordered(content,MARKERS)

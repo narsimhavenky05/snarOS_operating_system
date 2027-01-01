@@ -1,4 +1,5 @@
 #include "storage64.h"
+#include "stream64_check.h"
 #include "console64.h"
 #include "serial64.h"
 #include "heap64.h"
@@ -74,6 +75,11 @@ int storage64_boot(void)
     for(unsigned i=0;i<12;i++)if(b[i]!=(uint8_t)('A'+(509+i)%26))return 0;
     if(!vfs64_read_range(&n,n.size,0,0)||vfs64_read_range(&n,n.size,b,1))return 0;
     serial64_write("SNAROS P61 FAT32 RANGE READ OK\n");
+    if (!stream64_check()) {
+        serial64_write("SNAROS P18 FAIL P62 buffered stream\n");
+        return 0;
+    }
+    serial64_write("SNAROS P62 BUFFERED STREAM OK\n");
     uint64_t status;if(!launch_path("/bin/hello.elf",&status)||status!=42)return 0;
     serial64_write("SNAROS P40 DISK ELF EXEC OK\n");
     if(vfs64_partition())serial64_write("SNAROS P41 PARTITION OK\n");
