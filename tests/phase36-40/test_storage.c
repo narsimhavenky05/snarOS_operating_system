@@ -51,8 +51,30 @@ static void fat_tests(const char *image,const char *elf_path)
     assert(!fat64_read_file(&f,&n,buf,1024)&&fat64_read_file(&f,&n,buf,sizeof buf));
     for(unsigned i=0;i<n.size;i++)assert(buf[i]=='A'+i%26);
     assert(buf[n.size]==0x55);
+    /* Exact ranges: fragmented cluster crossings, EOF, overflows and canaries. */
+    uint8_t part[600];
+    for(unsigned i=0;i<200;i++){
+        size_t off=(i*127u)%1302u,len=(i*53u)%598u;
+        if(len>n.size-off)len=n.size-off;
+        memset(part,0x5a,sizeof part);
+        assert(fat64_read_range(&f,&n,off,part+1,len));
+        assert(!memcmp(part+1,buf+off,len)&&part[0]==0x5a&&part[len+1]==0x5a);
+    }
+    assert(fat64_read_range(&f,&n,509,part,12)&&!memcmp(part,buf+509,12));
+    assert(fat64_read_range(&f,&n,n.size,0,0));
+    memset(part,0x5a,sizeof part);
+    uint64_t reads=mock.reads;
+    assert(!fat64_read_range(&f,&n,n.size,part,1)&&
+           !fat64_read_range(&f,&n,SIZE_MAX,part,1)&&
+           !fat64_read_range(&f,&n,0,part,SIZE_MAX)&&
+           !fat64_read_range(&f,&n,0,0,1)&&mock.reads==reads&&part[0]==0x5a);
+    /* A narrow read must not fetch unrelated data sectors. */
+    mock.fail=f.data+9-2;
+    assert(fat64_read_range(&f,&n,0,part,1)&&part[0]=='A');
+    assert(!fat64_read_range(&f,&n,512,part,1));
+    mock.fail=UINT64_MAX;
     uint8_t *fat=data+f.fat*512;uint32_t old=get32(fat+9*4);
-    set32(fat+9*4,6);assert(!fat64_read_file(&f,&n,buf,sizeof buf)); /* cycle */
+    set32(fat+9*4,6);assert(!fat64_read_file(&f,&n,buf,sizeof buf)&&!fat64_read_range(&f,&n,0,part,1)); /* cycle */
     set32(fat+9*4,0x0fffffff);assert(!fat64_read_file(&f,&n,buf,sizeof buf)); /* short */
     set32(fat+9*4,0x0ffffff7);assert(!fat64_read_file(&f,&n,buf,sizeof buf)); /* bad */
     set32(fat+9*4,old);set32(fat+7*4,12);assert(!fat64_read_file(&f,&n,buf,sizeof buf));
@@ -72,6 +94,11 @@ static void fat_tests(const char *image,const char *elf_path)
     memcpy(data,save,512);assert(!fat64_mount(&f,&disk,0,disk.sectors-1));
     assert(vfs64_mount(&disk)&&!vfs64_mount(&disk));
     assert(vfs64_lookup("/bin/hello.elf",&n)&&vfs64_read(&n,copy,elf_len));
+    assert(vfs64_lookup("/docs/chain.txt",&n)&&vfs64_read_range(&n,1023,part,10));
+    for(unsigned i=0;i<10;i++)assert(part[i]=='A'+(1023+i)%26);
+    assert(vfs64_lookup("/docs/empty.txt",&n)&&vfs64_read_range(&n,0,0,0)&&!vfs64_read_range(&n,0,part,1));
+    assert(vfs64_lookup("/docs",&n)&&!vfs64_read_range(&n,0,0,0));
+    puts("PASS: Phase 61 exact FAT32/VFS byte ranges, fragmented boundaries, EOF, invalid ranges, read failures and corruption");
     free(copy);free(elf);free(data);
     puts("PASS: block bounds and errors, actual FAT32 fixture, 8.3 paths, fragment chain, cycles, bad clusters, exact disk ELF and VFS");
 }

@@ -202,21 +202,31 @@ int fat64_lookup(const struct fat64 *f,const char *path,struct vfs64_node *out)
 }
 int fat64_list(const struct fat64 *f,const struct vfs64_node *n,vfs64_visit_fn visit,void *ctx)
 {return f&&n&&n->directory&&visit&&scan_dir(f,n->cluster,0,0,visit,ctx);}
+/* Validate the complete chain, then fetch only sectors intersecting the range. */
+int fat64_read_range(const struct fat64 *f,const struct vfs64_node *n,size_t offset,void *out,size_t bytes)
+{
+    if(!f||!n||!f->spc||f->spc>128||n->directory||
+       n->size>VFS64_FILE_LIMIT||offset>n->size||bytes>n->size-offset||(!out&&bytes))return 0;
+    if(!n->size)return n->cluster==0;
+    unsigned cluster_bytes=f->spc*BLOCK64_SECTOR;
+    unsigned need=(n->size+cluster_bytes-1)/cluster_bytes;
+    uint32_t list[VFS64_FILE_LIMIT/BLOCK64_SECTOR];unsigned count;
+    if(!chain(f,n->cluster,list,need,&count)||count!=need)return 0;
+    uint8_t sector[BLOCK64_SECTOR],*dest=out;
+    while(bytes){
+        unsigned index=(unsigned)(offset/BLOCK64_SECTOR);
+        unsigned skip=(unsigned)(offset%BLOCK64_SECTOR);
+        unsigned take=BLOCK64_SECTOR-skip;
+        if(take>bytes)take=(unsigned)bytes;
+        if(!block64_read(f->disk,cluster_lba(f,list[index/f->spc])+index%f->spc,1,sector))return 0;
+        for(unsigned k=0;k<take;k++)*dest++=sector[skip+k];
+        bytes-=take;offset+=take;
+    }
+    return 1;
+}
 int fat64_read_file(const struct fat64 *f,const struct vfs64_node *n,void *out,size_t cap)
 {
-    if(!f||!n||n->directory||n->size>cap||n->size>VFS64_FILE_LIMIT||(!out&&n->size))return 0;
-    if(!n->size)return n->cluster==0;
-    unsigned need=(n->size+f->spc*512-1)/(f->spc*512);
-    uint32_t list[VFS64_FILE_LIMIT/512];unsigned count;
-    if(!chain(f,n->cluster,list,need,&count)||count!=need)return 0;
-    uint8_t b[512];size_t remain=n->size;uint8_t *d=out;
-    for(unsigned i=0;i<count&&remain;i++)for(unsigned j=0;j<f->spc&&remain;j++){
-        if(!block64_read(f->disk,cluster_lba(f,list[i])+j,1,b))return 0;
-        unsigned bytes=remain>512?512:(unsigned)remain;
-        for(unsigned k=0;k<bytes;k++)*d++=b[k];
-        remain-=bytes;
-    }
-    return !remain;
+    return n&&n->size<=cap&&fat64_read_range(f,n,0,out,n->size);
 }
 
 /* Writable prototype: short names, one-sector clusters, mirrored FAT, bounded directory

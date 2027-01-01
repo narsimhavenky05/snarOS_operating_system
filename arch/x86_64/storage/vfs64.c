@@ -15,6 +15,8 @@ int vfs64_list(const char *path,vfs64_visit_fn visit,void *ctx)
     struct vfs64_node n;
     return vfs64_lookup(path,&n)&&fat64_list(&mount,&n,visit,ctx);
 }
+int vfs64_read_range(const struct vfs64_node *n,size_t offset,void *p,size_t bytes)
+{return mounted&&fat64_read_range(&mount,n,offset,p,bytes);}
 int vfs64_read(const struct vfs64_node *n,void *p,size_t bytes)
 {return mounted&&fat64_read_file(&mount,n,p,bytes);}
 int vfs64_writable(void){return mounted&&mount.writable;}

@@ -32,6 +32,8 @@ typedef int (*vfs64_visit_fn)(void *,const struct vfs64_node *);
 int fat64_mount(struct fat64 *,const struct block64 *,uint64_t first,uint64_t count);
 int fat64_lookup(const struct fat64 *,const char *,struct vfs64_node *);
 int fat64_list(const struct fat64 *,const struct vfs64_node *,vfs64_visit_fn,void *);
+/* Exact byte range. Failure may leave a partial destination after an I/O error. */
+int fat64_read_range(const struct fat64 *,const struct vfs64_node *,size_t offset,void *,size_t bytes);
 int fat64_read_file(const struct fat64 *,const struct vfs64_node *,void *,size_t);
 int fat64_write_file(struct fat64 *,const char *,const void *,size_t);
 int fat64_create(struct fat64 *,const char *,const void *,size_t);
@@ -47,6 +49,7 @@ int vfs64_remove(const char *,int);
 int vfs64_mount(const struct block64 *);
 int vfs64_lookup(const char *,struct vfs64_node *);
 int vfs64_list(const char *,vfs64_visit_fn,void *);
+int vfs64_read_range(const struct vfs64_node *,size_t offset,void *,size_t bytes);
 int vfs64_read(const struct vfs64_node *,void *,size_t);
 void block64_cache_start(const struct block64 *);
 uint64_t block64_hits(void);

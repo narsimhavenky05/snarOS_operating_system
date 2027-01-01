@@ -69,6 +69,11 @@ int storage64_boot(void)
     kfree(p);
     if(!ok||vfs64_lookup("/docs/missing.txt",&n)||vfs64_lookup("/../readme.txt",&n))return 0;
     serial64_write("SNAROS P40 FAT32 CHAIN OK\n");
+    /* Independently prove unaligned access spanning fragmented disk sectors. */
+    if(!vfs64_lookup("/docs/chain.txt",&n)||!vfs64_read_range(&n,509,b,12))return 0;
+    for(unsigned i=0;i<12;i++)if(b[i]!=(uint8_t)('A'+(509+i)%26))return 0;
+    if(!vfs64_read_range(&n,n.size,0,0)||vfs64_read_range(&n,n.size,b,1))return 0;
+    serial64_write("SNAROS P61 FAT32 RANGE READ OK\n");
     uint64_t status;if(!launch_path("/bin/hello.elf",&status)||status!=42)return 0;
     serial64_write("SNAROS P40 DISK ELF EXEC OK\n");
     if(vfs64_partition())serial64_write("SNAROS P41 PARTITION OK\n");
