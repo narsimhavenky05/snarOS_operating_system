@@ -22,7 +22,7 @@ FLAGS64 := -m64 -march=x86-64 -std=gnu11 -ffreestanding -fpie -fvisibility=hidde
 ASFLAGS64 := -m64 -fno-ident -fpie -mno-red-zone $(INCLUDES) -MMD -MP
 K64_C := $(A64)/kernel/kernel64.c $(A64)/kernel/boot64_validate.c $(A64)/cpu/cpu64.c $(A64)/cpu/descriptors.c $(A64)/memory/pmm64.c $(A64)/memory/pmm64_boot.c $(A64)/memory/vmm64.c $(A64)/memory/vmm64_boot.c $(A64)/memory/heap64.c $(A64)/memory/heap64_boot.c $(A64)/cpu/apic64.c $(A64)/cpu/apic64_boot.c
 K64_C += $(wildcard $(A64)/platform/*.c $(A64)/storage/*.c)
-K64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(K64_C)) $(BUILD)/kernel/entry.o $(BUILD)/cpu/isr.o $(BUILD)/cpu/tables.o $(BUILD)/cpu/probes.o $(BUILD)/memory/vmm64_probes.o $(BUILD)/kernel/user_embed.o
+K64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(K64_C)) $(BUILD)/kernel/entry.o $(BUILD)/cpu/isr.o $(BUILD)/cpu/tables.o $(BUILD)/cpu/probes.o $(BUILD)/memory/vmm64_probes.o $(BUILD)/kernel/user_embed.o $(BUILD)/kernel/apps110.o
 U64_C := $(A64)/uefi/loader.c $(A64)/uefi/elf64_load.c $(A64)/uefi/exit_boot.c
 U64_O := $(patsubst $(A64)/%.c,$(BUILD)/%.o,$(U64_C)) $(BUILD)/uefi/handoff.o $(BUILD)/uefi/embed.o $(BUILD)/kernel/boot64_validate.o
 EFI := $(BUILD)/esp/EFI/BOOT/BOOTX64.EFI
@@ -36,6 +36,35 @@ $(BUILD)/snarOS-data-raw.img: $(BUILD)/user/hello.elf $(BUILD)/user/fstest.elf s
 	python3 scripts/phase36-40-image.py $@ $(BUILD)/user/hello.elf $(BUILD)/user/fstest.elf
 $(DATA_IMAGE): $(BUILD)/snarOS-data-raw.img scripts/phase41-45-image.py
 	python3 scripts/phase41-45-image.py $< $@
+U110 := $(BUILD)/u110
+U110_FLAGS := $(FLAGS64) -Iuser/u110 -fno-builtin -fno-tree-loop-distribute-patterns
+$(U110)/lib.o: user/u110/lib.c user/u110/lib.h $(A64)/include/abi110.h $(A64)/target.mk
+	mkdir -p $(@D)
+	$(CC64) $(U110_FLAGS) -c $< -o $@
+$(U110)/shell.o: user/u110/shell.c user/u110/lib.h $(A64)/include/abi110.h $(A64)/include/catalog110.h $(A64)/target.mk
+	mkdir -p $(@D)
+	$(CC64) $(U110_FLAGS) -c $< -o $@
+$(U110)/hello.o: private APPNO := 1
+$(U110)/echo.o: private APPNO := 2
+$(U110)/cat.o: private APPNO := 3
+$(U110)/wc.o: private APPNO := 4
+$(U110)/head.o: private APPNO := 5
+$(U110)/tail.o: private APPNO := 6
+$(U110)/grep.o: private APPNO := 7
+$(U110)/env.o: private APPNO := 8
+$(U110)/args.o: private APPNO := 9
+$(U110)/input.o: private APPNO := 10
+$(U110)/ids.o: private APPNO := 11
+$(U110)/fault.o: private APPNO := 12
+$(U110)/hello.o $(U110)/echo.o $(U110)/cat.o $(U110)/wc.o $(U110)/head.o $(U110)/tail.o $(U110)/grep.o $(U110)/env.o $(U110)/args.o $(U110)/input.o $(U110)/ids.o $(U110)/fault.o: user/u110/apps.c user/u110/lib.h $(A64)/include/abi110.h $(A64)/target.mk
+	mkdir -p $(@D)
+	$(CC64) $(U110_FLAGS) -DAPP110=$(APPNO) -c $< -o $@
+$(U110)/%.elf: $(U110)/%.o $(U110)/lib.o user/linker.ld
+	$(LD64) -m elf_x86_64 -nostdlib -static -z max-page-size=4096 -T user/linker.ld -o $@ $(filter %.o,$^)
+U110_ELFS := $(U110)/hello.elf $(U110)/echo.elf $(U110)/cat.elf $(U110)/wc.elf $(U110)/head.elf $(U110)/tail.elf $(U110)/grep.elf $(U110)/env.elf $(U110)/args.elf $(U110)/input.elf $(U110)/ids.elf $(U110)/fault.elf $(U110)/shell.elf
+$(BUILD)/kernel/apps110.o: $(A64)/kernel/apps110.S $(U110_ELFS)
+	mkdir -p $(@D)
+	$(CC64) $(ASFLAGS64) -DU110DIR=$(abspath $(U110)) -c $< -o $@
 $(BUILD)/user/fstest.o: user/fstest.S
 	mkdir -p $(@D)
 	$(CC64) -m64 -c $< -o $@
@@ -100,6 +129,7 @@ host-test: binaries $(DATA_IMAGE)
 	python3 tests/phase46-50/test_disk.py $(BUILD)
 	bash scripts/phase51-host-test.sh $(BUILD)
 	bash -o pipefail -c 'bash scripts/phase91-100-test.sh "$$1" 2>&1 | tee "$$1/host-91-100.log"' _ "$(BUILD)"
+	bash -o pipefail -c 'bash scripts/phase101-110-test.sh "$$1" 2>&1 | tee "$$1/host-101-110.log"' _ "$(BUILD)"
 regression: all audit host-test
 	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)

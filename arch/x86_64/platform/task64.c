@@ -17,6 +17,7 @@ struct task {
 };
 static struct task tasks[TASK64_MAX];
 static unsigned current,ready;
+static unsigned prefer_high110;
 struct output90 { unsigned active,used,overflow; char bytes[1024]; };
 static struct output90 outputs90[TASK64_MAX];
 int task64_job_active(void){return outputs90[current].active;}
@@ -185,7 +186,8 @@ int task64_create_user(const void *elf,size_t bytes,uint64_t mode,uint64_t probe
 {
     uint64_t f=irq64_save(),entry;unsigned i;
     if(!ready||!vmm64_on_kernel_root()){irq64_restore(f);return 0;}
-    for(i=2;i<TASK64_MAX;i++)if(tasks[i].state==TASK64_UNUSED)break;
+    if(prefer_high110&&tasks[TASK64_MAX-1].state==TASK64_UNUSED)i=TASK64_MAX-1;
+    else for(i=2;i<TASK64_MAX;i++)if(tasks[i].state==TASK64_UNUSED)break;
     if(i==TASK64_MAX){irq64_restore(f);return 0;}
     struct task *t=&tasks[i];
     if(!vmm64_task_stack(i,&t->low,&t->high)){irq64_restore(f);return 0;}
@@ -288,3 +290,4 @@ rollback:
     irq64_restore(flags);
     return 125;
 }
+#include "bridge110.inc"

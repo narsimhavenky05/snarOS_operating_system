@@ -4,6 +4,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from phase63_70 import CHECKS, proof
+from phase110_cases import verify110
 
 def summary(build):
     host = {group: (build / f"host-{group}.log").read_text(errors="replace").splitlines()
@@ -48,7 +49,13 @@ def summary(build):
     for phase, label, _ in tests:
         scope = "host + QEMU 128M/512M" if phase >= 61 else "host"
         print(f"PHASE {phase} {label} PASS ({scope})")
-    print("snarOS REGRESSION PASS THROUGH PHASE 100")
+    if "PHASE 101-110 HOST PASS" not in (build/"host-101-110.log").read_text().splitlines():
+        raise SystemExit("Missing userspace host evidence")
+    for ram in ("128M","256M","512M"):
+        verify110((build/f"serial-{ram}.log").read_text(errors="replace"))
+    for i,name in enumerate(("stdin","TTY","argv","envp","runtime","syscalls","utilities","PATH","Ring 3 shell","recovery"),101):
+        print(f"PHASE {i} {name} PASS (QEMU 128M/256M/512M)")
+    print("snarOS REGRESSION PASS THROUGH PHASE 110")
 
 if __name__ == "__main__":
     summary(Path(sys.argv[1]))

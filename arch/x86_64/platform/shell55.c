@@ -256,3 +256,9 @@ void shell55_line(char *line)
         status90=2;console64_write("Check shell syntax, script or command limits.\n");
     }
 }
+
+const char *shell110_var(const char *key)
+{
+    struct binding80 *v=valid80(key)?lookup80(key):0;
+    return v?v->value:0;
+}
