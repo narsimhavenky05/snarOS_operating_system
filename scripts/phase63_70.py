@@ -19,3 +19,16 @@ CHECKS = {
 
 def proof(command, output):
     return "SNAROS P30 CMD " + command.split()[0] + "\n" + output
+
+CHECKS.update({
+    71: ("session variables", [("set n 7", ""), ("get n", "7\n")]),
+    72: ("environment", [("env", "n=7\n")]),
+    73: ("expansion", [("echo $n", "7\n")]),
+    74: ("arithmetic", [("calc 9 - 5", "4\n")]),
+    75: ("computed assignments", [("let n n - 2", "5\n")]),
+    76: ("comparisons", [("test n gt 2", "true\n")]),
+    77: ("conditions", [("if n ge 5 get n", "SNAROS P30 CMD get\n5\n")]),
+    78: ("bounded loops", [("repeat 2 get n", "SNAROS P30 CMD get\n5\n"*2)]),
+    79: ("assertions", [("assert n lt 1", "Assertion failed.\n")]),
+    80: ("script diagnostics", [("source /fail80.sh", "SNAROS P30 CMD assert\nAssertion failed.\nScript error at line 1\n")]),
+})

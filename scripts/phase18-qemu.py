@@ -165,7 +165,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                 (["c","a","t","spc","slash","r","e","a","d","m","e","dot","t","x","t","ret"],["SNAROS P30 CMD cat","snarOS storage online."]),
                 (["r","u","n","spc","slash","b","i","n","slash","h","e","l","l","o","dot","e","l","f","ret"],["SNAROS P30 CMD run","Hello from Ring 3 snarOS!","Process exit: 42"])]
             def keys(command):
-                mapping={" ":"spc","/":"slash",".":"dot","-":"minus"}
+                mapping={"$":"shift-4"," ":"spc","/":"slash",".":"dot","-":"minus"}
                 return [mapping.get(c,c) for c in command]+["ret"]
             def test_cmd(line,*expected):
                 cases.append((keys(line),["SNAROS P30 CMD "+line.split()[0]+"\n",*expected]))
@@ -173,10 +173,12 @@ def shell_smoke(sockpath,log,proc,persisted=False):
             test_cmd("echo recall","\nrecall\n")
             cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
             test_cmd("history","echo recall")
-            test_cmd("version","snarOS x86-64 UEFI - phase 70")
+            test_cmd("version","snarOS x86-64 UEFI - phase 80")
+            cases.append((keys("echo assert 1 eq 2 ")[:-1]+["shift-dot"]+keys(" /fail80.sh"),["snarOS> "]))
             for _, checks in CHECKS.values():
                 for line, output in checks:
                     test_cmd(line, proof(line, output))
+            test_cmd("rm /fail80.sh","Saved.")
             test_cmd("wc /readme.txt","Lines: 1 Words: 3 Bytes: 23")
             test_cmd("crc32 /readme.txt","CRC32: 6e31ae18")
             cases.append((["e","c","o","left","h","end","spc","x","ret"],["SNAROS P30 CMD echo","\nx\n"]))
