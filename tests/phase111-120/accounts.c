@@ -66,8 +66,9 @@ int main(int argc,char **argv)
     assert(!vfs64_lookup("/AUTH.DAT",&node));
     assert(!strstr(logbuf,"replacement123")&&!strstr(logbuf,"mockroot1234"));
     puts("CHECK password verification OK");
+#include "policy130.inc"
     db.count=MAX120+1;assert(!valid_db());
-    assert(clean==3&&reset==3);
+    assert(clean==4&&reset==4);
     puts("CHECK session isolation OK");
     free(m);
     puts("PASS FAT32 accounts, password updates, process credentials, path and group checks");

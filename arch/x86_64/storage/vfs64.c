@@ -1,9 +1,12 @@
 #include "storage64.h"
 #ifdef SNAROS_ACCOUNT
 #include "account120.h"
+extern int pinned130(const char *);
 #define ALLOW120(p,w) allow120(p,w)
+#define PIN130(p) pinned130(p)
 #else
 #define ALLOW120(p,w) 1
+#define PIN130(p) 0
 #endif
 static struct fat64 mount;
 static int mounted;
@@ -29,7 +32,7 @@ int vfs64_writable(void){return mounted&&mount.writable;}
 unsigned vfs64_partition(void){return kind;}
 int vfs64_write(const char *p,const void *d,size_t n){return mounted&&ALLOW120(p,1)&&fat64_write_file(&mount,p,d,n);}
 int vfs64_mkdir(const char *p){return mounted&&ALLOW120(p,1)&&fat64_mkdir(&mount,p);}
-int vfs64_remove(const char *p,int dir){return mounted&&ALLOW120(p,1)&&fat64_remove(&mount,p,dir);}
+int vfs64_remove(const char *p,int dir){return mounted&&ALLOW120(p,1)&&!PIN130(p)&&fat64_remove(&mount,p,dir);}
 static int add_path(const char *p,char *out,unsigned *len,unsigned *depth)
 {
     unsigned consumed=0;
@@ -83,7 +86,8 @@ int load120(void *buf,unsigned bytes)
     struct vfs64_node node;
     if(!mounted)return -1;
     if(fat64_lookup(&mount,"/AUTH.DAT",&node))
-        return !node.directory&&node.size==bytes&&fat64_read_file(&mount,&node,buf,bytes)?1:-1;
+        return !node.directory&&(node.size==bytes||node.size==528)&&
+            fat64_read_file(&mount,&node,buf,bytes)?(node.size==bytes?1:2):-1;
     int seen=0;
     vfs64_visit_fn visit;
     __asm__ volatile("leaq auth_seen(%%rip),%0":"=r"(visit));
