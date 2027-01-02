@@ -8,6 +8,7 @@ sys.dont_write_bytecode=True
 import phase46_disk as safety
 from phase63_70 import CHECKS, proof
 from phase110_cases import CASES
+from phase130_cases import cases130
 import os
 from pathlib import Path
 import re
@@ -129,7 +130,7 @@ def check_growth(low,high):
 def shell_smoke(sockpath,log,proc,persisted=False):
     # One key at a time: QEMU injects actual PS/2 make/release events.
     def wait_for(markers,start):
-        deadline=time.monotonic()+(180 if any("Signed in" in m or "User created" in m for m in markers) else 15)
+        deadline=time.monotonic()+(180 if any("Signed in" in m or "Storage synced." in m or "User created" in m for m in markers) else 15)
         while time.monotonic()<deadline:
             content=log.read_text(errors="replace")
             if "SNAROS P19 PANIC" in content or "SNAROS P18 FAIL" in content or proc.poll() is not None:
@@ -174,7 +175,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
             test_cmd("echo recall","\nrecall\n")
             cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
             test_cmd("history","echo recall")
-            test_cmd("version","snarOS x86-64 UEFI - phase 120")
+            test_cmd("version","snarOS x86-64 UEFI - phase 130")
             cases.append((keys("echo assert 1 eq 2 ")[:-1]+["shift-dot"]+keys(" /fail80.sh"),["snarOS> "]))
             for _, checks in CHECKS.values():
                 for line, output in checks:
@@ -235,6 +236,8 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                           (keys("useradd bob"),["Permission denied."]),
                           (keys("exec cat /auth.dat"),["Cannot open file."]),
                           (keys("kernel"),["login: "])])
+            if not persisted:
+                cases.extend((keys(cmd),[marker]) for _,cmd,marker in cases130(rootpw,peerpw))
             for sequence,expected in cases:
                 start=len(log.read_text(errors="replace"))
                 for key in sequence:

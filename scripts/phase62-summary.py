@@ -5,6 +5,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from phase63_70 import CHECKS, proof
 from phase110_cases import verify110
+from phase130_cases import report_policy
 
 ACCOUNT_NAMES = ['identity and UID', 'primary groups', 'FAT32 account persistence', 'password verification', 'login and logout', 'home directories', 'file access policy', 'process credentials', 'privilege enforcement', 'session isolation']
 def report_accounts(build):
@@ -50,7 +51,7 @@ def report_accounts(build):
 def report_early(build):
     import contextlib, io, runpy
     runner=runpy.run_path(str(Path(__file__).with_name("phase18-qemu.py")))
-    print("=== snarOS phase report 1-120 | target x86-64 UEFI ===")
+    print("=== snarOS phase report 1-130 | target x86-64 UEFI ===")
     for n in range(1,18):
         print(f"PHASE {n} legacy i686 milestone NOT RUN (x86-64 target)")
     ram=("128M","256M","512M")
@@ -146,7 +147,8 @@ def summary(build):
     for i,name in enumerate(("stdin","TTY","argv","envp","runtime","syscalls","utilities","PATH","Ring 3 shell","recovery"),101):
         print(f"PHASE {i} {name} PASS (QEMU 128M/256M/512M)")
     report_accounts(build)
-    print("snarOS REGRESSION PASS THROUGH PHASE 120 (x86-64 phases 18-120, legacy 1-17 not run)")
+    report_policy(build)
+    print("snarOS REGRESSION PASS THROUGH PHASE 130 (x86-64 phases 18-130, legacy 1-17 not run)")
 
 if __name__ == "__main__":
     summary(Path(sys.argv[1]))
