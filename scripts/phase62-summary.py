@@ -41,7 +41,7 @@ def summary(build):
     for phase, label, _ in tests:
         scope = "host + QEMU 128M/512M" if phase >= 61 else "host"
         print(f"PHASE {phase} {label} PASS ({scope})")
-    print("snarOS REGRESSION PASS THROUGH PHASE 70")
+    print("snarOS REGRESSION PASS THROUGH PHASE 80")
 
 if __name__ == "__main__":
     summary(Path(sys.argv[1]))

@@ -73,8 +73,11 @@ done:
     return ok;
 }
 static int script(const char *arg);
+static int allowed(const char *s);
+#include "lang80.inc"
 static int allowed(const char *s)
 {
+    if(language80(s))return 1;
     return is(s,"head")||is(s,"tail")||is(s,"grep")||is(s,"cmp")||
            is(s,"hexdump")||is(s,"strings")||is(s,"find")||is(s,"crc32")||is(s,"wc")||is(s,"echo")||is(s,"pwd")||is(s,"cat")||is(s,"ls")||is(s,"stat")||
            is(s,"tree")||is(s,"time")||is(s,"version")||is(s,"help")||is(s,"mem")||is(s,"ps");
@@ -97,6 +100,13 @@ static int parse(const char *line,int in_script,int run)
             if(c=='\''||c=='"'){
                 if(!quote){quote=(unsigned)c;continue;}
                 if(quote==(unsigned)c){quote=0;continue;}
+            }
+            if(c=='$'&&quote!='\''&&(alpha80(*line)||*line=='{')){
+                unsigned k=0;
+                while(k<n&&buf[k]==' ')k++;
+                while(k<n&&buf[k]!=' '&&buf[k])k++;
+                if(k==n||!expand80(&line,buf,&n,run))return 0;
+                continue;
             }
             if(!quote&&c==';'){if(!*line)return 0;break;}
             if(!quote&&(c=='|'||c=='&'||c=='<'))return 0;
@@ -123,9 +133,10 @@ static int parse(const char *line,int in_script,int run)
                 console64_write("Redirection failed.\n");return 0;
             }
         }else if(is(cmd,"source")){
+            if(run)shell55_trace("source");
             char *arg=trim(cmd+6);
             if(!*arg||(run&&!script(arg)))return 0;
-        }else if(run)shell55_builtin(cmd);
+        }else if(!execute80(cmd,run))return 0;
     }
     return 1;
 }
@@ -134,8 +145,13 @@ static int script(const char *arg)
     char *file=kmalloc(4097);
     unsigned len=0;
     int ok=0;
-    if(!file||!read55(arg,file,&len))goto done;
+    unsigned rowno=0;
+    if(!file||!read55(arg,file,&len)){
+        console64_write("Cannot load script.\n");goto done;
+    }
+    rowno=1;
     for(unsigned i=0;i<len;i++){
+        if(file[i]=='\n')rowno++;
         if(file[i]=='\r'&&file[i+1]=='\n')file[i]=' ';
         if(file[i]=='\t')file[i]=' ';
         if(file[i]!='\n'&&(file[i]<32||file[i]>126))goto done;
@@ -145,7 +161,8 @@ static int script(const char *arg)
         for(unsigned i=0;i<len;){
             unsigned start=i;
             while(i<len&&file[i]!='\n')i++;
-            if(i-start>127||++lines>64)goto done;
+            rowno=++lines;
+            if(i-start>127||lines>64)goto done;
             char row[128];
             for(unsigned j=start;j<i;j++)row[j-start]=file[j];
             row[i-start]=0;i++;
@@ -155,6 +172,9 @@ static int script(const char *arg)
     }
     ok=1;
 done:
+    if(!ok&&rowno){
+        console64_write("Script error at line ");console64_number(rowno);console64_char('\n');
+    }
     if(file)kfree(file);
     return ok;
 }
