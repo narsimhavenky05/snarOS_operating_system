@@ -5,6 +5,7 @@
 #include "serial64.h"
 #include "storage64.h"
 #include "shell51.h"
+#include "account120.h"
 #include "shell55.h"
 static struct history51 history;
 void session110(struct history51 *);
@@ -20,7 +21,7 @@ void shell55_builtin(char *line)
     while(*arg==' ')arg++;
     if(!*line)return;
     serial64_write("SNAROS P30 CMD ");serial64_write(line);serial64_write("\n");
-    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat wc crc32 stat cd pwd mkdir rmdir touch write append rm cp mv\n          head tail grep cmp hexdump strings find\n          history tree exit shutdown reboot source\n          set get unset env calc let test if repeat assert\n          upper lower status jobs start stop bg fg wait kill\n          echo text | upper   wc < file   run /bin/hello.elf &\n          run emit | run upper   run burst | run count\n          apps which exec args input ids export kernel whoami110\n          exec echo hello | wc    input raw    input hidden\n          Tab completes names. Ctrl+A/E move; Ctrl+U/K/W erase. Use ; to chain and > or >> with echo, pwd, cat.\n");
+    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat wc crc32 stat cd pwd mkdir rmdir touch write append rm cp mv\n          head tail grep cmp hexdump strings find\n          history tree exit shutdown reboot source\n          set get unset env calc let test if repeat assert\n          upper lower status jobs start stop bg fg wait kill\n          echo text | upper   wc < file   run /bin/hello.elf &\n          run emit | run upper   run burst | run count\n          whoami id groups users passwd login logout useradd guest member\n          apps which exec args input ids export kernel shellinfo\n          exec echo hello | wc    input raw    input hidden\n          Tab completes names. Ctrl+A/E move; Ctrl+U/K/W erase. Use ; to chain and > or >> with echo, pwd, cat.\n");
     else if(equal(line,"mem")){
         struct pmm64_stats s;uint64_t f=irq64_save();int ok=pmm64_stats(pmm64_boot_state(),&s);irq64_restore(f);
         if(ok){console64_write("Free frames: ");console64_number(s.free_frames);console64_write("\nAllocated frames: ");console64_number(s.allocated_frames);console64_write("\n");}
@@ -63,7 +64,7 @@ void shell55_builtin(char *line)
         __asm__ volatile("outl %0,$0xf4"::"a"(action):"memory");
         console64_write("Use the QEMU make run launcher.\n");
     }
-    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 110\n");
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 120\n");
     else {shell90_result(127);console64_write("Unknown command. Try help.\n");}
 }
 void shell64_run(void)
@@ -71,7 +72,12 @@ void shell64_run(void)
     struct edit55 line={0};
     console64_write(SHELL51_WELCOME);
     serial64_write("SNAROS P30 SHELL READY\n");
+again120:
+    history=(struct history51){0};
+    line=(struct edit55){0};
+    login120();
     session110(&history);
+    if(ended120())goto again120;
     console64_write("snarOS> ");
     uint64_t last=timer64_ticks();int visible=1;
     for(;;){
@@ -87,7 +93,8 @@ void shell64_run(void)
             console64_char('\n');
             history51_add(&history,line.text);
             if(equal(line.text,"ushell"))session110(&history);
-            else shell55_line(line.text);
+            else if(!command120(line.text))shell55_line(line.text);
+            if(ended120())goto again120;
             line.len=line.pos=0;
             line.text[0]=0;
             console64_write("snarOS> ");

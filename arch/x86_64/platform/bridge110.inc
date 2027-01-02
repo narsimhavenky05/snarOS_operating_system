@@ -197,7 +197,16 @@ static void serve110(unsigned id,struct history51 *history)
     switch(f->rax){
     case USER64_READ:read110(id,history);return;
     case MODE110:if(f->rdi<=2){tty.mode=f->rdi;rc=0;}break;
-    case LEGACY110:shell55_line(command110);command110[0]=0;rc=0;break;
+    case LEGACY110:
+        if(!command120(command110))shell55_line(command110);
+        command110[0]=0;
+        if(ended120()){
+            uint64_t flags=irq64_save();
+            t->result=(struct user64_result){1,0,0};
+            t->state=TASK64_DONE;
+            irq64_restore(flags);return;
+        }
+        rc=0;break;
     case SPAWN110:rc=spawn110(f);break;
     case WAIT110:
         if(!live110||f->rdi!=ids110[0])break;
@@ -213,7 +222,7 @@ static void serve110(unsigned id,struct history51 *history)
         char key[16];
         if(!user64_copy_from(&t->user,key,f->rdi,sizeof key))break;
         unsigned i=0;while(i<16&&key[i])i++;
-        if(i==16||eq110(key,"PWD"))break;
+        if(i==16||eq110(key,"PWD")||eq110(key,"USER")||eq110(key,"HOME"))break;
         const char *v=shell110_var(key);
         if(v&&user64_copy_to(&t->user,f->rsi,v,len110(v)+1)&&put110(key,v))rc=0;
         break;
@@ -231,7 +240,7 @@ void session110(struct history51 *history)
 {
     struct arg110 shell={1,"/usr/bin/shell.elf"};
     env=(struct env110){0};tty=(struct tty110){0};command110[0]=0;
-    put110("OS","snarOS");put110("ARCH","x86_64");put110("HOME","/");
+    put110("OS","snarOS");put110("ARCH","x86_64");put110("HOME",home120());put110("USER",name120());
     put110("PATH","/usr/bin:/bin");put110("SHELL",shell.packed);put110("PWD",storage64_cwd());
     uint64_t flags=irq64_save();
     sid110=create110(&shell,1);
@@ -246,5 +255,7 @@ void session110(struct history51 *history)
         struct user64_result result;
         if(!task64_wait_user(id,&result))halt64();
     }
+    if(ended120())return;
+    if(active120().uid){char end[]="logout";command120(end);return;}
     console64_write("Kernel recovery shell. Type ushell to restart.\n");
 }

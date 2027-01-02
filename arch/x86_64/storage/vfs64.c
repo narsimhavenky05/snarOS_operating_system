@@ -1,4 +1,10 @@
 #include "storage64.h"
+#ifdef SNAROS_ACCOUNT
+#include "account120.h"
+#define ALLOW120(p,w) allow120(p,w)
+#else
+#define ALLOW120(p,w) 1
+#endif
 static struct fat64 mount;
 static int mounted;
 static unsigned kind;
@@ -9,7 +15,7 @@ int vfs64_mount(const struct block64 *disk)
     if(result<0||!fat64_mount(&mount,disk,result?p.first:0,result?p.count:disk->sectors))return 0;
     kind=result?p.kind:0;mounted=1;return 1;
 }
-int vfs64_lookup(const char *path,struct vfs64_node *n){return mounted&&fat64_lookup(&mount,path,n);}
+int vfs64_lookup(const char *path,struct vfs64_node *n){return mounted&&ALLOW120(path,0)&&fat64_lookup(&mount,path,n);}
 int vfs64_list(const char *path,vfs64_visit_fn visit,void *ctx)
 {
     struct vfs64_node n;
@@ -21,9 +27,9 @@ int vfs64_read(const struct vfs64_node *n,void *p,size_t bytes)
 {return mounted&&fat64_read_file(&mount,n,p,bytes);}
 int vfs64_writable(void){return mounted&&mount.writable;}
 unsigned vfs64_partition(void){return kind;}
-int vfs64_write(const char *p,const void *d,size_t n){return mounted&&fat64_write_file(&mount,p,d,n);}
-int vfs64_mkdir(const char *p){return mounted&&fat64_mkdir(&mount,p);}
-int vfs64_remove(const char *p,int dir){return mounted&&fat64_remove(&mount,p,dir);}
+int vfs64_write(const char *p,const void *d,size_t n){return mounted&&ALLOW120(p,1)&&fat64_write_file(&mount,p,d,n);}
+int vfs64_mkdir(const char *p){return mounted&&ALLOW120(p,1)&&fat64_mkdir(&mount,p);}
+int vfs64_remove(const char *p,int dir){return mounted&&ALLOW120(p,1)&&fat64_remove(&mount,p,dir);}
 static int add_path(const char *p,char *out,unsigned *len,unsigned *depth)
 {
     unsigned consumed=0;
@@ -60,4 +66,32 @@ int vfs64_resolve(const char *cwd,const char *path,char out[VFS64_PATH_LIMIT+1])
     buf[n]=0;for(unsigned i=0;i<=n;i++)out[i]=buf[i];return 1;
 }
 
-int vfs64_create(const char *p,const void *d,size_t n){return mounted&&fat64_create(&mount,p,d,n);}
+int vfs64_create(const char *p,const void *d,size_t n){return mounted&&ALLOW120(p,1)&&fat64_create(&mount,p,d,n);}
+
+#ifdef SNAROS_ACCOUNT
+/* Only the account manager calls these. A failed lookup alone is not
+   evidence that the disk is fresh. Require a successful directory scan. */
+static __attribute__((used)) int auth_seen(void *ctx,const struct vfs64_node *n)
+{
+    unsigned i=0;
+    while(n->name[i]&&n->name[i]=="AUTH.DAT"[i])i++;
+    if(i==8&&!n->name[i])*(int *)ctx=1;
+    return 1;
+}
+int load120(void *buf,unsigned bytes)
+{
+    struct vfs64_node node;
+    if(!mounted)return -1;
+    if(fat64_lookup(&mount,"/AUTH.DAT",&node))
+        return !node.directory&&node.size==bytes&&fat64_read_file(&mount,&node,buf,bytes)?1:-1;
+    int seen=0;
+    vfs64_visit_fn visit;
+    __asm__ volatile("leaq auth_seen(%%rip),%0":"=r"(visit));
+    if(!fat64_lookup(&mount,"/",&node)||!fat64_list(&mount,&node,visit,&seen)||seen)return -1;
+    return 0;
+}
+int save120(const void *p,unsigned n,int create)
+{
+    return mounted&&(create?fat64_create(&mount,"/AUTH.DAT",p,n):fat64_write_file(&mount,"/AUTH.DAT",p,n));
+}
+#endif

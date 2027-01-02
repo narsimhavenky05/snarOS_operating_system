@@ -18,7 +18,7 @@ INCLUDES := -I$(A64)/include -I$(A64)/uefi
 FLAGS64 := -m64 -march=x86-64 -std=gnu11 -ffreestanding -fpie -fvisibility=hidden \
     -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
     -fno-ident -fno-builtin -fno-tree-loop-distribute-patterns -mno-red-zone \
-    -mgeneral-regs-only -Wall -Wextra -Werror -Os $(INCLUDES) -MMD -MP -DSNAROS_CPU_TEST=$(CPU_TEST)
+    -mgeneral-regs-only -Wall -Wextra -Werror -Os $(INCLUDES) -MMD -MP -DSNAROS_CPU_TEST=$(CPU_TEST) -DSNAROS_ACCOUNT=1
 ASFLAGS64 := -m64 -fno-ident -fpie -mno-red-zone $(INCLUDES) -MMD -MP
 K64_C := $(A64)/kernel/kernel64.c $(A64)/kernel/boot64_validate.c $(A64)/cpu/cpu64.c $(A64)/cpu/descriptors.c $(A64)/memory/pmm64.c $(A64)/memory/pmm64_boot.c $(A64)/memory/vmm64.c $(A64)/memory/vmm64_boot.c $(A64)/memory/heap64.c $(A64)/memory/heap64_boot.c $(A64)/cpu/apic64.c $(A64)/cpu/apic64_boot.c
 K64_C += $(wildcard $(A64)/platform/*.c $(A64)/storage/*.c)
@@ -74,6 +74,7 @@ $(BUILD)/.cpu-test-$(CPU_TEST):
 	mkdir -p $(@D)
 	rm -f $(BUILD)/.cpu-test-*
 	touch $@
+$(BUILD)/platform/account120.o: FLAGS64 += -DSALT120=$(shell python3 -c 'import secrets; print(",".join(map(str,secrets.token_bytes(16))))')
 $(BUILD)/kernel/kernel64.o: $(BUILD)/.cpu-test-$(CPU_TEST)
 $(BUILD)/%.o: $(A64)/%.c Makefile $(A64)/target.mk
 	mkdir -p $(@D)
@@ -126,10 +127,11 @@ host-test: binaries $(DATA_IMAGE)
 	bash scripts/phase31-35-host-test.sh $(BUILD)
 	bash -o pipefail -c 'bash scripts/phase36-40-host-test.sh "$$1" 2>&1 | tee "$$1/host-36-40.log"' _ "$(BUILD)"
 	bash -o pipefail -c 'bash scripts/phase41-45-host-test.sh "$$1" 2>&1 | tee "$$1/host-41-45.log"' _ "$(BUILD)"
-	python3 tests/phase46-50/test_disk.py $(BUILD)
-	bash scripts/phase51-host-test.sh $(BUILD)
+	bash -o pipefail -c 'python3 tests/phase46-50/test_disk.py "$$1" 2>&1 | tee "$$1/host-46-50.log"' _ "$(BUILD)"
+	bash -o pipefail -c 'bash scripts/phase51-host-test.sh "$$1" 2>&1 | tee "$$1/host-51.log"' _ "$(BUILD)"
 	bash -o pipefail -c 'bash scripts/phase91-100-test.sh "$$1" 2>&1 | tee "$$1/host-91-100.log"' _ "$(BUILD)"
 	bash -o pipefail -c 'bash scripts/phase101-110-test.sh "$$1" 2>&1 | tee "$$1/host-101-110.log"' _ "$(BUILD)"
+	bash -o pipefail -c 'bash scripts/phase111-120-test.sh "$$1" 2>&1 | tee "$$1/host-111-120.log"' _ "$(BUILD)"
 regression: all audit host-test
 	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)
@@ -137,26 +139,8 @@ regression: all audit host-test
 	    $(MAKE) ARCH=x86_64 BUILD=$(BUILD)/phase19-fault-$$variant CPU_TEST=$$variant all audit; \
 	    QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)/phase19-fault-$$variant --fault $$variant; \
 	done
-	@echo "PHASE 19 CPU REGRESSION PASS"
-	@echo "PHASE 20 PMM REGRESSION PASS"
 	$(MAKE) ARCH=x86_64 BUILD=$(BUILD)/phase21-fault-4 CPU_TEST=4 all audit
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)/phase21-fault-4 --fault 4
-	@echo "PHASE 21 VMM REGRESSION PASS"
-	@echo "PHASE 22 HEAP REGRESSION PASS"
-	@echo "PHASE 23 LOCAL APIC REGRESSION PASS"
-	@echo "PHASE 24 ACPI IOAPIC REGRESSION PASS"
-	@echo "PHASE 25 HARDWARE TIMER REGRESSION PASS"
-	@echo "PHASE 26 TASK CONTEXT REGRESSION PASS"
-	@echo "PHASE 27 PREEMPTIVE SCHEDULER REGRESSION PASS"
-	@echo "PHASE 28 SYNCHRONIZATION REGRESSION PASS"
-	@echo "PHASE 29 KEYBOARD CONSOLE REGRESSION PASS"
-	@echo "PHASE 30 KERNEL SHELL REGRESSION PASS"
-	@echo "PHASE 31-35 USER PROCESS REGRESSION PASS"
-	@echo "PHASE 36-40 STORAGE REGRESSION PASS"
-	@echo "PHASE 41-45 WRITABLE STORAGE REGRESSION PASS"
-	@echo "PHASE 46-50 STORAGE REGRESSION PASS"
-	@echo "PHASE 51 SHELL REGRESSION PASS"
-	@echo "PHASE 52-55 SHELL REGRESSION PASS"
 	python3 scripts/phase62-summary.py "$(BUILD)"
 .PHONY: disk-check disk-recover
 disk-check: $(DATA_IMAGE)

@@ -5,7 +5,9 @@
 #include "pmm64.h"
 #include "heap64.h"
 #include "console64.h"
+#include "account120.h"
 struct task {
+    struct credential120 owner;
     uint64_t low,high,wake,runs;
     struct cpu64_frame *frame;
     const void *channel;
@@ -199,6 +201,9 @@ int task64_create_user(const void *elf,size_t bytes,uint64_t mode,uint64_t probe
     *t->frame=(struct cpu64_frame){.rip=entry,.cs=CPU64_USER_CODE_SELECTOR,.ss=CPU64_USER_DATA_SELECTOR,
         .rflags=0x202,.rsp=USER64_TOP-16,.rdi=mode,.rsi=probe};
     inherit100(i,current);
+#ifdef SNAROS_ACCOUNT
+    t->owner=current?tasks[current].owner:active120();
+#endif
     t->budget=200;t->state=TASK64_READY;irq64_restore(f);return (int)i;
 }
 const struct user64_space *task64_user_space(unsigned id)
@@ -291,3 +296,17 @@ rollback:
     return 125;
 }
 #include "bridge110.inc"
+
+#ifdef SNAROS_ACCOUNT
+struct credential120 caller120(void){return current?tasks[current].owner:active120();}
+void cleanjobs120(void)
+{
+    uint64_t flags=irq64_save();
+    for(unsigned i=2;i<TASK64_MAX;i++)if(outputs90[i].active){
+        tasks[i].state=TASK64_DONE;
+        if(!reap(i))halt64();
+        outputs90[i]=(struct output90){0};
+    }
+    irq64_restore(flags);
+}
+#endif

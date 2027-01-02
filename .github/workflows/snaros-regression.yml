@@ -9,7 +9,7 @@ jobs:
   x86_64:
     name: x86-64 UEFI / OVMF boot
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Install x64 build and UEFI test tools

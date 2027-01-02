@@ -262,3 +262,10 @@ const char *shell110_var(const char *key)
     struct binding80 *v=valid80(key)?lookup80(key):0;
     return v?v->value:0;
 }
+
+void reset120(void)
+{
+    for(unsigned i=0;i<16;i++)vars80[i]=(struct binding80){0};
+    for(unsigned i=0;i<TASK64_MAX;i++)for(unsigned j=0;j<128;j++)job_name90[i][j]=0;
+    status90=0;
+}

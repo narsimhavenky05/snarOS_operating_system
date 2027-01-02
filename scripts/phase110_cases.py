@@ -21,12 +21,12 @@ CASES = [
     (107, "exec cat /docs/chain.txt | wc", "\n0 1 1301\n"),
     (108, "which args", "/usr/bin/args.elf\n"),
     (108, "exec missing", "Executable not found.\n"),
-    (109, "whoami110", "Ring 3 shell\n"),
+    (109, "shellinfo", "Ring 3 shell\n"),
     (110, "exec fault", "Testing process isolation\n"),
     (110, "status", "SNAROS P30 CMD status\n125\n"),
     (110, "shellfault", "Kernel recovery shell. Type ushell to restart.\n"),
     (110, "ushell", "snarOS> "),
-    (110, "whoami110", "Ring 3 shell\n"),
+    (110, "shellinfo", "Ring 3 shell\n"),
     (110, "exec echo recovered | cat | cat | wc", "\n1 1 10\n"),
 ]
 def verify110(serial):

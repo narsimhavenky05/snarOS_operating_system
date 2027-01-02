@@ -1,4 +1,5 @@
 #include "user64.h"
+#include "account120.h"
 #include "task64.h"
 #include "storage64.h"
 #include "heap64.h"
@@ -22,6 +23,9 @@ uint64_t fd64_syscall(const struct user64_space *s,struct cpu64_frame *f,unsigne
         for(unsigned i=0;i<f->rsi;i++)if(!raw[i])return error(22);
         raw[f->rsi]=0;
         if(raw[0]!='/'||!vfs64_resolve("/",raw,path)||!path[1])return error(22);
+#ifdef SNAROS_ACCOUNT
+        if(!allow120(path,(int)f->rdx))return error(13);
+#endif
         unsigned i;for(i=0;i<FD_COUNT;i++)if(!handles[id][i].data)break;
         if(i==FD_COUNT)return error(24);
         struct vfs64_node n;int exists=vfs64_lookup(path,&n);
