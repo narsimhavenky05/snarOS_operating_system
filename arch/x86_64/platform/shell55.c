@@ -164,7 +164,15 @@ static int parse(const char *line,int in_script,int run)
         if(input)input=trim(input);
         int rc=0,strict=0;
         if(total>1||input){
-            rc=pipe90(parts,total,input,dest,append,active);
+            if(is(cmd,"run")){
+                if(in_script||input||dest||total<2)return 0;
+                const char *names[4];
+                for(unsigned i=0;i<total;i++){
+                    if(!is(parts[i],"run")||!*args55(parts[i]))return 0;
+                    names[i]=args55(parts[i]);
+                }
+                if(active){shell55_trace("run");rc=shell100_launch(names,total);}
+            }else rc=pipe90(parts,total,input,dest,append,active);
         }else if(in_script&&!allowed(cmd)&&!same80(cmd,"status"))return 0;
         else if(dest){
             char path[VFS64_PATH_LIMIT+1];

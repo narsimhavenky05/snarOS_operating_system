@@ -6,6 +6,7 @@ void edit55_replace(struct edit55 *,const char *);
 void edit55_end(struct edit55 *);
 void shell55_line(char *);
 void shell90_result(int);
+int shell100_launch(const char **,unsigned);
 void shell55_trace(const char *cmd);
 void shell55_builtin(char *);
 const char *storage64_cwd(void);

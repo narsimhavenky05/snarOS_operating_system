@@ -13,7 +13,7 @@ struct task {
     volatile unsigned state;
     struct user64_space user;
     struct user64_result result;
-    unsigned budget;
+    unsigned budget,parent,piped;
 };
 static struct task tasks[TASK64_MAX];
 static unsigned current,ready;
@@ -27,6 +27,7 @@ void task64_job_putchar(char c)
     else o->overflow=1;
 }
 static volatile uint64_t preemptions,blocks;
+#include "ipc100.inc"
 static __attribute__((used)) void idle(void){for(;;)__asm__ volatile("sti; hlt":::"memory");}
 void task64_yield(void){__asm__ volatile("int $0xf2":::"memory");}
 static __attribute__((used,noreturn)) void task_trampoline(void)
@@ -52,7 +53,7 @@ int task64_init(const struct boot64 *b)
 {
     if(ready)return 0;
     tasks[0].low=b->stack_base;tasks[0].high=b->stack_base+b->stack_size;
-    tasks[0].state=TASK64_RUNNING;ready=1;
+    defaults100(0);tasks[0].state=TASK64_RUNNING;ready=1;
     void (*fn)(void);__asm__ volatile("leaq idle(%%rip),%0":"=r"(fn));
     return task64_create(fn)==1;
 }
@@ -69,10 +70,11 @@ struct cpu64_frame *task64_schedule(struct cpu64_frame *f,int timer)
     if(!task64_frame_valid(f))halt64();
     tasks[old].frame=f;
     /* A background process yielding on every dispatch must also use its budget. */
-    if(tasks[old].user.root&&(timer||outputs90[old].active)&&
+    if(tasks[old].user.root&&(timer||outputs90[old].active||tasks[old].piped)&&
        tasks[old].state==TASK64_RUNNING&&!--tasks[old].budget){
         tasks[old].result=(struct user64_result){3,0,0};tasks[old].state=TASK64_DONE;
     }
+    if(tasks[old].state==TASK64_DONE&&tasks[old].user.root)release100(old);
     if(tasks[old].state==TASK64_RUNNING)tasks[old].state=TASK64_READY;
     uint64_t now=timer64_ticks();
     for(unsigned i=0;i<TASK64_MAX;i++)
@@ -151,7 +153,7 @@ static int reap(unsigned id)
 {
     uint64_t f=irq64_save();
     if(id<2||id>=TASK64_MAX||id==current||tasks[id].state!=TASK64_DONE){irq64_restore(f);return 0;}
-    if(tasks[id].user.root){fd64_reap(id);user64_space_destroy(&tasks[id].user);}
+    if(tasks[id].user.root){release100(id);fd64_reap(id);user64_space_destroy(&tasks[id].user);}
     if(!vmm64_task_release(id))halt64();
     tasks[id]=(struct task){0};irq64_restore(f);return 1;
 }
@@ -194,6 +196,7 @@ int task64_create_user(const void *elf,size_t bytes,uint64_t mode,uint64_t probe
     t->frame=(void *)(uintptr_t)(t->high-sizeof(struct cpu64_frame));
     *t->frame=(struct cpu64_frame){.rip=entry,.cs=CPU64_USER_CODE_SELECTOR,.ss=CPU64_USER_DATA_SELECTOR,
         .rflags=0x202,.rsp=USER64_TOP-16,.rdi=mode,.rsi=probe};
+    inherit100(i,current);
     t->budget=200;t->state=TASK64_READY;irq64_restore(f);return (int)i;
 }
 const struct user64_space *task64_user_space(unsigned id)
@@ -209,7 +212,7 @@ struct cpu64_frame *task64_user_finish(struct cpu64_frame *f,uint64_t kind,uint6
 }
 int task64_wait_user(unsigned id,struct user64_result *out)
 {
-    if(!out||!vmm64_on_kernel_root()||id<2||id>=TASK64_MAX||id==current||!tasks[id].user.root)return 0;
+    if(!out||!vmm64_on_kernel_root()||id<2||id>=TASK64_MAX||id==current||!tasks[id].user.root||tasks[id].parent!=current)return 0;
     while(tasks[id].state!=TASK64_DONE)task64_sleep(1);
     uint64_t f=irq64_save();*out=tasks[id].result;
     int ok=reap(id);irq64_restore(f);
@@ -240,7 +243,7 @@ int task64_job_control(unsigned id,unsigned action)
     uint64_t flags=irq64_save();
     struct task *t=&tasks[id];
     int ok=0;
-    if(outputs90[id].active&&t->user.root){
+    if(outputs90[id].active&&t->user.root&&t->parent==current){
         unsigned s=t->state;
         if(action==1&&s==TASK64_READY){t->state=TASK64_STOPPED;ok=1;}
         if((action==2||action==4)&&s==TASK64_STOPPED){t->state=TASK64_READY;ok=1;}
@@ -251,4 +254,37 @@ int task64_job_control(unsigned id,unsigned action)
     }
     irq64_restore(flags);
     return ok;
+}
+
+/* Publish the whole foreground group together. No intermediate child can run
+   before all loads and bindings have succeeded. */
+int task100_pipeline(const struct image100 *images,unsigned count)
+{
+    if(!images||count<2||count>4||current!=0)return 125;
+    unsigned ids[4],made=0;
+    uint64_t flags=irq64_save();
+    for(unsigned i=0;i<count;i++){
+        int id=task64_create_user(images[i].data,images[i].bytes,images[i].mode,0);
+        if(!id)goto rollback;
+        ids[made++]=(unsigned)id;
+        tasks[id].piped=1;
+        tasks[id].budget=1024;
+        if(i&&!connect100(ids[i-1],ids[i]))goto rollback;
+    }
+    irq64_restore(flags);
+    int status=0;
+    for(unsigned i=0;i<count;i++){
+        struct user64_result result;
+        if(!task64_wait_user(ids[i],&result)||result.kind!=1)status=125;
+        else if(i==count-1&&!status)status=(int)result.value;
+    }
+    return status;
+rollback:
+    while(made){
+        unsigned id=ids[--made];
+        tasks[id].state=TASK64_DONE;
+        if(!reap(id))halt64();
+    }
+    irq64_restore(flags);
+    return 125;
 }

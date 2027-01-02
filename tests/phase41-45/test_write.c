@@ -71,6 +71,12 @@ static void fd_tests(void)
     struct vfs64_node n;assert(vfs64_lookup(path,&n)&&n.size==4&&vfs64_read(&n,buf,4)&&!memcmp(buf,"file",4));
 }
 static char message[256];
+static unsigned launches100;
+int shell100_launch(const char **names,unsigned count)
+{
+    assert(count==2&&!strcmp(names[0],"emit")&&!strcmp(names[1],"upper"));
+    launches100++;return 0;
+}
 void shell55_trace(const char *cmd){(void)cmd;}
 static int chain,empty;
 static char screen[66000];
@@ -160,6 +166,11 @@ int main(int argc,char **argv)
     block64_cache_start(0);
     puts("PASS: sector cache hit, update and delete invalidation");
     assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();checks55();check70();checks80();checks90();
+    input55("run emit | run upper");
+    input55("run emit | run upper | echo wrong");
+    input55("run emit | run upper > /wrong");
+    input55("run emit | run upper &");
+    assert(launches100==1);
     struct storage64_counts counts={0};
     assert(storage64_measure("/README.TXT",&counts)&&counts.lines==1&&counts.words==3&&counts.bytes==23);
     assert(storage64_measure("/DOCS/EMPTY.TXT",&counts)&&!counts.lines&&!counts.words&&!counts.bytes);

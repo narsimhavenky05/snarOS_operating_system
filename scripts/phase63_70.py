@@ -51,3 +51,17 @@ CHECKS.update({
     90: ("integrated shell", [("cat < /readme.txt | grep storage | wc && echo verified",
                               "1 3 23\nSNAROS P30 CMD echo\nverified\n")]),
 })
+
+CHECKS.update({
+    91: ("descriptor isolation", [("run emit | run copy", "hello from pipe\nPipeline exit: 0\n")]),
+    92: ("standard streams", [("run err | run count", "hello from pipe\n0\nPipeline exit: 0\n")]),
+    93: ("anonymous pipes", [("run emit | run count", "16\nPipeline exit: 0\n")]),
+    94: ("blocking and wakeup", [("run burst | run count", "8192\nPipeline exit: 0\n")]),
+    95: ("handle inheritance", [("run emit | run upper | run copy", "HELLO FROM PIPE\nPipeline exit: 0\n")]),
+    96: ("EOF and peer close", [("run burst | run drop", "Pipeline exit: 0\n")]),
+    97: ("parent ownership", [("run emit | run upper", "HELLO FROM PIPE\nPipeline exit: 0\n")]),
+    98: ("child collection", [("run emit | run /readme.txt", "Pipeline exit: 125\n"),
+                              ("run emit | run count", "16\nPipeline exit: 0\n")]),
+    99: ("pipeline rollback", [("run /bin/hello.elf | run upper", "HELLO FROM RING 3 SNAROS!\nPipeline exit: 0\n")]),
+    100: ("stream integration", [("run burst | run copy | run copy | run count", "8192\nPipeline exit: 0\n")]),
+})
