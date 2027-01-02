@@ -22,6 +22,8 @@ def summary(build):
     tests.extend((num, title, f"PASS: Phase {num} {title}") for num, (title, _) in CHECKS.items())
     markers = {61: "SNAROS P61 FAT32 RANGE READ OK", 62: "SNAROS P62 BUFFERED STREAM OK"}
     missing = []
+    if "PASS: Phase 90 scheduler transitions and output bounds" not in host["41-45"]:
+        missing.append("scheduler transitions")
     for phase, label, evidence in tests:
         group = "36-40" if phase in markers else "41-45"
         if evidence not in host[group]:
@@ -32,16 +34,21 @@ def summary(build):
                     missing.append(f"Phase {phase} boot check in serial-{ram}.log")
     for ram, lines in boots.items():
         serial = "\n".join(lines)
+        cursor = 0
         for num, (_, checks) in CHECKS.items():
             for command, output in checks:
-                if proof(command, output) not in serial:
+                expected = proof(command, output)
+                position = serial.find(expected, cursor)
+                if position >= 0:
+                    cursor = position + len(expected)
+                else:
                     missing.append(f"Phase {num} {command} in serial-{ram}.log")
     if missing:
         raise SystemExit("FAIL: missing test evidence\n" + "\n".join(missing))
     for phase, label, _ in tests:
         scope = "host + QEMU 128M/512M" if phase >= 61 else "host"
         print(f"PHASE {phase} {label} PASS ({scope})")
-    print("snarOS REGRESSION PASS THROUGH PHASE 80")
+    print("snarOS REGRESSION PASS THROUGH PHASE 90")
 
 if __name__ == "__main__":
     summary(Path(sys.argv[1]))

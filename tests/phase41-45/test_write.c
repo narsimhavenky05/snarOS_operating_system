@@ -88,6 +88,7 @@ void console64_write(const char *s){for(const char *p=s;*p;p++)console64_char(*p
 #include "../phase52-55/shell_checks.h"
 #include "../phase63-70/file_checks.h"
 #include "../phase71-80/lang_checks.h"
+#include "../phase81-90/checks.h"
 int main(int argc,char **argv)
 {
     assert(argc==4);size_t bytes,elfsize;uint8_t *b=read_file(argv[1],&bytes),*elf=read_file(argv[2],&elfsize);
@@ -158,7 +159,7 @@ int main(int argc,char **argv)
     assert(fat64_remove(&f,"/CACHED.TXT",0)&&!fat64_lookup(&f,"/CACHED.TXT",&n));
     block64_cache_start(0);
     puts("PASS: sector cache hit, update and delete invalidation");
-    assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();checks55();check70();checks80();
+    assert(vfs64_mount(&d)&&vfs64_writable()&&vfs64_partition()==2);fd_tests();checks55();check70();checks80();checks90();
     struct storage64_counts counts={0};
     assert(storage64_measure("/README.TXT",&counts)&&counts.lines==1&&counts.words==3&&counts.bytes==23);
     assert(storage64_measure("/DOCS/EMPTY.TXT",&counts)&&!counts.lines&&!counts.words&&!counts.bytes);

@@ -4,6 +4,7 @@
 #include "serial64.h"
 #include "pmm64.h"
 #include "heap64.h"
+#include "console64.h"
 struct task {
     uint64_t low,high,wake,runs;
     struct cpu64_frame *frame;
@@ -16,6 +17,15 @@ struct task {
 };
 static struct task tasks[TASK64_MAX];
 static unsigned current,ready;
+struct output90 { unsigned active,used,overflow; char bytes[1024]; };
+static struct output90 outputs90[TASK64_MAX];
+int task64_job_active(void){return outputs90[current].active;}
+void task64_job_putchar(char c)
+{
+    struct output90 *o=&outputs90[current];
+    if(o->used<sizeof o->bytes)o->bytes[o->used++]=c;
+    else o->overflow=1;
+}
 static volatile uint64_t preemptions,blocks;
 static __attribute__((used)) void idle(void){for(;;)__asm__ volatile("sti; hlt":::"memory");}
 void task64_yield(void){__asm__ volatile("int $0xf2":::"memory");}
@@ -58,7 +68,9 @@ struct cpu64_frame *task64_schedule(struct cpu64_frame *f,int timer)
     unsigned old=current;
     if(!task64_frame_valid(f))halt64();
     tasks[old].frame=f;
-    if(tasks[old].user.root&&timer&&tasks[old].state==TASK64_RUNNING&&!--tasks[old].budget){
+    /* A background process yielding on every dispatch must also use its budget. */
+    if(tasks[old].user.root&&(timer||outputs90[old].active)&&
+       tasks[old].state==TASK64_RUNNING&&!--tasks[old].budget){
         tasks[old].result=(struct user64_result){3,0,0};tasks[old].state=TASK64_DONE;
     }
     if(tasks[old].state==TASK64_RUNNING)tasks[old].state=TASK64_READY;
@@ -200,5 +212,43 @@ int task64_wait_user(unsigned id,struct user64_result *out)
     if(!out||!vmm64_on_kernel_root()||id<2||id>=TASK64_MAX||id==current||!tasks[id].user.root)return 0;
     while(tasks[id].state!=TASK64_DONE)task64_sleep(1);
     uint64_t f=irq64_save();*out=tasks[id].result;
-    int ok=reap(id);irq64_restore(f);return ok;
+    int ok=reap(id);irq64_restore(f);
+    if(ok&&outputs90[id].active){
+        struct output90 *o=&outputs90[id];
+        for(unsigned i=0;i<o->used;i++)console64_char(o->bytes[i]);
+        if(o->overflow)console64_write("\n[output truncated]\n");
+        o->active=o->used=o->overflow=0;
+    }
+    return ok;
+}
+
+int task64_job_start(const void *elf,size_t size,int paused)
+{
+    uint64_t flags=irq64_save();
+    int id=task64_create_user(elf,size,0,0);
+    if(id>=2){
+        outputs90[id].active=1;
+        if(paused)tasks[id].state=TASK64_STOPPED;
+    }
+    irq64_restore(flags);
+    return id;
+}
+/* 0 wait, 1 stop, 2 resume, 3 terminate, 4 resume and join. */
+int task64_job_control(unsigned id,unsigned action)
+{
+    if(id<2||id>=TASK64_MAX||id==current)return 0;
+    uint64_t flags=irq64_save();
+    struct task *t=&tasks[id];
+    int ok=0;
+    if(outputs90[id].active&&t->user.root){
+        unsigned s=t->state;
+        if(action==1&&s==TASK64_READY){t->state=TASK64_STOPPED;ok=1;}
+        if((action==2||action==4)&&s==TASK64_STOPPED){t->state=TASK64_READY;ok=1;}
+        if(action==3&&(s==TASK64_READY||s==TASK64_STOPPED)){
+            t->result=(struct user64_result){4,137,0};t->state=TASK64_DONE;ok=1;
+        }
+        if((action==0||action==4)&&(s==TASK64_READY||s==TASK64_DONE))ok=1;
+    }
+    irq64_restore(flags);
+    return ok;
 }

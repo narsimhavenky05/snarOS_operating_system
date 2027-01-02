@@ -19,18 +19,18 @@ void shell55_builtin(char *line)
     while(*arg==' ')arg++;
     if(!*line)return;
     serial64_write("SNAROS P30 CMD ");serial64_write(line);serial64_write("\n");
-    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat wc crc32 stat cd pwd mkdir rmdir touch write append rm cp mv\n          head tail grep cmp hexdump strings find\n          history tree exit shutdown reboot source\n          set get unset env calc let test if repeat assert\n          Tab completes names. Ctrl+A/E move; Ctrl+U/K/W erase. Use ; to chain and > or >> with echo, pwd, cat.\n");
+    if(equal(line,"help"))console64_write("Commands: help mem time ps echo clear version run disk ls cat wc crc32 stat cd pwd mkdir rmdir touch write append rm cp mv\n          head tail grep cmp hexdump strings find\n          history tree exit shutdown reboot source\n          set get unset env calc let test if repeat assert\n          upper lower status jobs start stop bg fg wait kill\n          echo text | upper   wc < file   run /bin/hello.elf &\n          Tab completes names. Ctrl+A/E move; Ctrl+U/K/W erase. Use ; to chain and > or >> with echo, pwd, cat.\n");
     else if(equal(line,"mem")){
         struct pmm64_stats s;uint64_t f=irq64_save();int ok=pmm64_stats(pmm64_boot_state(),&s);irq64_restore(f);
         if(ok){console64_write("Free frames: ");console64_number(s.free_frames);console64_write("\nAllocated frames: ");console64_number(s.allocated_frames);console64_write("\n");}
     }else if(equal(line,"time")){console64_write("Timer ticks: ");console64_number(timer64_ticks());console64_write("\nPreemptions: ");console64_number(task64_preemptions());console64_write("\n");}
     else if(equal(line,"ps")){
         struct task64_info t[TASK64_MAX];task64_snapshot(t);
-        console64_write("ID STATE RUNS\n");
-        for(unsigned i=0;i<TASK64_MAX;i++)if(t[i].state){console64_number(i);console64_char(' ');console64_number(t[i].state);console64_char(' ');console64_number(t[i].runs);console64_char('\n');}
+        console64_write("ID STATE RUNS TYPE\n");
+        for(unsigned i=0;i<TASK64_MAX;i++)if(t[i].state){console64_number(i);console64_char(' ');console64_number(t[i].state);console64_char(' ');console64_number(t[i].runs);console64_write(task64_user_space(i)?" user\n":" kernel\n");}
     }else if(equal(line,"echo")){console64_write(arg);console64_char('\n');}
     else if(equal(line,"clear"))console64_clear();
-    else if(equal(line,"run")){if(equal(arg,"hello")){if(!user64_run_hello())console64_write("Process failed.\n");}else if(*arg){if(!storage64_run(arg))console64_write("Program failed.\n");}else console64_write("Usage: run hello | run /bin/hello.elf\n");}
+    else if(equal(line,"run")){if(equal(arg,"hello")){if(!user64_run_hello()){shell90_result(1);console64_write("Process failed.\n");}else shell90_result(42);}else if(*arg){if(!storage64_run(arg))console64_write("Program failed.\n");}else {shell90_result(2);console64_write("Usage: run hello or run /bin/hello.elf\n");}}
     else if(equal(line,"cp")||equal(line,"mv"))storage64_copy(arg,equal(line,"mv"));
     else if(equal(line,"disk"))storage64_info();
     else if(equal(line,"ls"))storage64_ls(arg);
@@ -62,8 +62,8 @@ void shell55_builtin(char *line)
         __asm__ volatile("outl %0,$0xf4"::"a"(action):"memory");
         console64_write("Use the QEMU make run launcher.\n");
     }
-    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 80\n");
-    else console64_write("Unknown command. Try help.\n");
+    else if(equal(line,"version"))console64_write("snarOS x86-64 UEFI - phase 90\n");
+    else {shell90_result(127);console64_write("Unknown command. Try help.\n");}
 }
 void shell64_run(void)
 {

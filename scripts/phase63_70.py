@@ -32,3 +32,22 @@ CHECKS.update({
     79: ("assertions", [("assert n lt 1", "Assertion failed.\n")]),
     80: ("script diagnostics", [("source /fail80.sh", "SNAROS P30 CMD assert\nAssertion failed.\nScript error at line 1\n")]),
 })
+
+CHECKS.update({
+    81: ("text streams", [("echo stream | upper", "STREAM\n")]),
+    82: ("pipelines", [("echo a b | upper | wc", "1 2 4\n")]),
+    83: ("input redirection", [("wc < /readme.txt", "1 3 23\n")]),
+    84: ("command status", [("test a eq b", "false\n"), ("status", "1\n")]),
+    85: ("logical chains", [("test a eq b || echo fallback", "false\nSNAROS P30 CMD echo\nfallback\n"),
+                            ("test a eq a && echo yes", "true\nSNAROS P30 CMD echo\nyes\n")]),
+    86: ("background launch", [("run /bin/hello.elf &", "Job 2 launched\n"),
+                               ("wait 2", "Hello from Ring 3 snarOS!\nJob exit: 42\n")]),
+    87: ("job listing", [("start /bin/hello.elf", "Job 2 stopped\n"),
+                         ("jobs", "JOB STATE PROGRAM\n2 stopped /bin/hello.elf\n"),
+                         ("ps", "ID STATE RUNS TYPE\n")]),
+    88: ("termination", [("kill 1", "Job failed.\n"), ("kill 2", "Terminated.\n")]),
+    89: ("job control", [("start /bin/hello.elf", "Job 2 stopped\n"),
+                         ("bg 2", "Resumed.\n"), ("fg 2", "Hello from Ring 3 snarOS!\nJob exit: 42\n")]),
+    90: ("integrated shell", [("cat < /readme.txt | grep storage | wc && echo verified",
+                              "1 3 23\nSNAROS P30 CMD echo\nverified\n")]),
+})
