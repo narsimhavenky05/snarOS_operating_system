@@ -90,4 +90,5 @@ int main(void)
         for(unsigned j=0;j<TASK64_MAX;j++)assert(!links100[j].read&&!links100[j].write);
     }
     puts("PASS: Phase 99 pipeline rollback");
+    return 0;
 }

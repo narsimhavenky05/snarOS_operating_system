@@ -11,6 +11,8 @@ struct cpu64_frame *user64_syscall(struct cpu64_frame *f)
     const struct user64_space *s=task64_user_space(task64_current());
     if(!s||f->cs!=CPU64_USER_CODE_SELECTOR||f->ss!=CPU64_USER_DATA_SELECTOR)halt64();
     entries++;
+    extern int request110(struct cpu64_frame *);
+    if(request110(f))return task64_schedule(f,0);
     /* No raw user pointers; copy through supervisor aliases after validating
        all pages. Never format untrusted bytes as kernel log strings. */
     switch(f->rax){

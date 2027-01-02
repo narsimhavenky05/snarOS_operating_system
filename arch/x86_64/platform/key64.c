@@ -30,6 +30,8 @@ char key64_decode(struct key64 *k,unsigned byte)
     if(up)return 0;
     if(k->ctrl){
         switch(code){
+        case 0x2e:return 3;
+        case 0x20:return 4;
         case 0x1e:return KEY64_HOME;
         case 0x12:return KEY64_END;
         case 0x16:return KEY64_KILL_LINE;

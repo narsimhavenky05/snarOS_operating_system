@@ -7,6 +7,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode=True
 import phase46_disk as safety
 from phase63_70 import CHECKS, proof
+from phase110_cases import CASES
 import os
 from pathlib import Path
 import re
@@ -173,7 +174,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
             test_cmd("echo recall","\nrecall\n")
             cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
             test_cmd("history","echo recall")
-            test_cmd("version","snarOS x86-64 UEFI - phase 100")
+            test_cmd("version","snarOS x86-64 UEFI - phase 110")
             cases.append((keys("echo assert 1 eq 2 ")[:-1]+["shift-dot"]+keys(" /fail80.sh"),["snarOS> "]))
             for _, checks in CHECKS.values():
                 for line, output in checks:
@@ -213,12 +214,16 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                 test_cmd("stat /work/temp.txt","\nPath not found.\n")
                 test_cmd("stat /work/temp","\nPath not found.\n")
                 test_cmd("stat /discard.txt","\nPath not found.\n")
+            for _, cmd, marker in CASES:
+                cases.append((keys(cmd) if isinstance(cmd,str) else cmd,[marker]))
             for sequence,expected in cases:
                 start=len(log.read_text(errors="replace"))
                 for key in sequence:
                     command("human-monitor-command",{"command-line":"sendkey "+key+" 35"})
                     time.sleep(.10)
                 wait_for(expected,start)
+                if expected == ["Input received.\n"] and "quiet" in log.read_text(errors="replace")[start:]:
+                    raise RuntimeError("Hidden input echoed")
     print("PASS: real QMP input, FAT32 mutations and Ring 3 descriptors" if not persisted else "PASS: fresh OVMF boot reads persisted files and deletion state")
 
 def interactive(cmd, log, disk, template):
@@ -350,6 +355,7 @@ def main():
             shutil.copyfile(a.build/"snarOS-data.img",data)
             low=boot(a.build,"128M",True,data_override=data)
             print(safety.validate(safety.read_image(data),safety.read_image(a.build/"snarOS-data.img")))
+            boot(a.build,"256M",True,data_override=data,persisted=True)
             high=boot(a.build,"512M",True,data_override=data,persisted=True)
         check_growth(low,high)
         print("PHASE 18 UEFI REGRESSION PASS")
