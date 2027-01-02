@@ -88,7 +88,7 @@ int main(int argc,char **argv,char **envp)
         if(!strcmp(cmd,"apps")){
             line("hello echo cat wc head tail grep env args input ids fault");continue;
         }
-        if(!strcmp(cmd,"whoami110")){line("Ring 3 shell");continue;}
+        if(!strcmp(cmd,"shellinfo")){line("Ring 3 shell");continue;}
         int start=-1;
         if(!strcmp(cmd,"exec"))start=1;
         else if(!strcmp(cmd,"run")&&n>1&&args[1]&&

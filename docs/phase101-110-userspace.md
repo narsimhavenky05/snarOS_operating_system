@@ -59,7 +59,7 @@ The final expected line is “snarOS REGRESSION PASS THROUGH PHASE 110”. The h
 | Command | What to look for |
 |---|---|
 | version | phase 110 |
-| whoami110 | Ring 3 shell |
+| shellinfo | Ring 3 shell |
 | args "hello world" 42 | argc = 3 and argv[1] = hello world |
 | set nick nani, then export nick, then exec env nick | nani |
 | input | Type nani and press Enter for Hello nani! |

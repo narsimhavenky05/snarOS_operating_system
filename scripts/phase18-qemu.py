@@ -129,7 +129,7 @@ def check_growth(low,high):
 def shell_smoke(sockpath,log,proc,persisted=False):
     # One key at a time: QEMU injects actual PS/2 make/release events.
     def wait_for(markers,start):
-        deadline=time.monotonic()+15
+        deadline=time.monotonic()+(180 if any("Signed in" in m or "User created" in m for m in markers) else 15)
         while time.monotonic()<deadline:
             content=log.read_text(errors="replace")
             if "SNAROS P19 PANIC" in content or "SNAROS P18 FAIL" in content or proc.poll() is not None:
@@ -174,7 +174,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
             test_cmd("echo recall","\nrecall\n")
             cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
             test_cmd("history","echo recall")
-            test_cmd("version","snarOS x86-64 UEFI - phase 110")
+            test_cmd("version","snarOS x86-64 UEFI - phase 120")
             cases.append((keys("echo assert 1 eq 2 ")[:-1]+["shift-dot"]+keys(" /fail80.sh"),["snarOS> "]))
             for _, checks in CHECKS.values():
                 for line, output in checks:
@@ -216,12 +216,33 @@ def shell_smoke(sockpath,log,proc,persisted=False):
                 test_cmd("stat /discard.txt","\nPath not found.\n")
             for _, cmd, marker in CASES:
                 cases.append((keys(cmd) if isinstance(cmd,str) else cmd,[marker]))
+            # Only the disposable test image gets these synthetic credentials.
+            rootpw,peerpw="testroot128x","testuser128x"
+            wait_for(["login: " if persisted else "New password: "],0)
+            first=[(keys("root"),["Password: "])] if persisted else [(keys(rootpw),["Confirm password: "])]
+            cases=first+[(keys(rootpw),["Signed in as root","snarOS> "])]+cases
+            cases.extend([(keys("whoami"),["\nroot\n"]),(keys("id"),["uid=0 gid=0"])])
+            if not persisted:
+                cases.extend([(keys("useradd alice"),["New password: "]),
+                              (keys(peerpw),["Confirm password: "]),
+                              (keys(peerpw),["User created."])])
+            cases.extend([(keys("logout"),["login: "]),(keys("alice"),["Password: "]),
+                          (keys(peerpw),["Signed in as alice","snarOS> "]),
+                          (keys("id"),["uid=1000 gid=100"]),
+                          (keys("groups"),["\nusers\n"]),
+                          (keys("pwd"),["/HOME/ALICE"]),
+                          (keys("exec env"),["USER=alice","HOME=/HOME/ALICE"]),
+                          (keys("useradd bob"),["Permission denied."]),
+                          (keys("exec cat /auth.dat"),["Cannot open file."]),
+                          (keys("kernel"),["login: "])])
             for sequence,expected in cases:
                 start=len(log.read_text(errors="replace"))
                 for key in sequence:
                     command("human-monitor-command",{"command-line":"sendkey "+key+" 35"})
                     time.sleep(.10)
                 wait_for(expected,start)
+                if any(secret in log.read_text(errors="replace")[start:] for secret in (rootpw,peerpw)):
+                    raise RuntimeError("Password was echoed to serial")
                 if expected == ["Input received.\n"] and "quiet" in log.read_text(errors="replace")[start:]:
                     raise RuntimeError("Hidden input echoed")
     print("PASS: real QMP input, FAT32 mutations and Ring 3 descriptors" if not persisted else "PASS: fresh OVMF boot reads persisted files and deletion state")
