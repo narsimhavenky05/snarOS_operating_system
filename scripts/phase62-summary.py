@@ -7,7 +7,7 @@ from phase63_70 import CHECKS, proof
 
 def summary(build):
     host = {group: (build / f"host-{group}.log").read_text(errors="replace").splitlines()
-            for group in ("36-40", "41-45")}
+            for group in ("36-40", "41-45", "91-100")}
     boots = {ram: (build / f"serial-{ram}.log").read_text(errors="replace").splitlines()
              for ram in ("128M", "512M")}
     tests = [
@@ -25,7 +25,7 @@ def summary(build):
     if "PASS: Phase 90 scheduler transitions and output bounds" not in host["41-45"]:
         missing.append("scheduler transitions")
     for phase, label, evidence in tests:
-        group = "36-40" if phase in markers else "41-45"
+        group = "91-100" if phase >= 91 else "36-40" if phase in markers else "41-45"
         if evidence not in host[group]:
             missing.append(f"Phase {phase} host test in host-{group}.log")
         if phase in markers:
@@ -48,7 +48,7 @@ def summary(build):
     for phase, label, _ in tests:
         scope = "host + QEMU 128M/512M" if phase >= 61 else "host"
         print(f"PHASE {phase} {label} PASS ({scope})")
-    print("snarOS REGRESSION PASS THROUGH PHASE 90")
+    print("snarOS REGRESSION PASS THROUGH PHASE 100")
 
 if __name__ == "__main__":
     summary(Path(sys.argv[1]))

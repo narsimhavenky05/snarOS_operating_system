@@ -57,9 +57,14 @@ $(BUILD)/user/hello.o: user/hello.S
 	$(CC64) -m64 -c $< -o $@
 $(BUILD)/user/hello.elf: $(BUILD)/user/hello.o user/linker.ld
 	$(LD64) -m elf_x86_64 -nostdlib -static -z max-page-size=4096 -T user/linker.ld -o $@ $<
-$(BUILD)/kernel/user_embed.o: $(A64)/kernel/user_embed.S $(BUILD)/user/hello.elf
+$(BUILD)/user/flow100.o: user/flow100.c $(A64)/target.mk
 	mkdir -p $(@D)
-	$(CC64) $(ASFLAGS64) -DUSER_ELF_PATH='"$(abspath $(BUILD)/user/hello.elf)"' -c $< -o $@
+	$(CC64) $(FLAGS64) -c $< -o $@
+$(BUILD)/user/flow100.elf: $(BUILD)/user/flow100.o user/linker.ld
+	$(LD64) -m elf_x86_64 -nostdlib -static -z max-page-size=4096 -T user/linker.ld -o $@ $<
+$(BUILD)/kernel/user_embed.o: $(A64)/kernel/user_embed.S $(BUILD)/user/hello.elf $(BUILD)/user/flow100.elf
+	mkdir -p $(@D)
+	$(CC64) $(ASFLAGS64) -DFLOW100_PATH='"$(abspath $(BUILD)/user/flow100.elf)"' -DUSER_ELF_PATH='"$(abspath $(BUILD)/user/hello.elf)"' -c $< -o $@
 $(BUILD)/kernel64.elf: $(K64_O) $(A64)/kernel/linker64.ld Makefile $(A64)/target.mk
 	$(LD64) -m elf_x86_64 -nostdlib -z noexecstack -z max-page-size=4096 --no-undefined -T $(A64)/kernel/linker64.ld -o $@ $(K64_O)
 $(BUILD)/uefi/embed.o: $(A64)/uefi/embed.S $(BUILD)/kernel64.elf Makefile $(A64)/target.mk
@@ -81,6 +86,7 @@ audit: binaries
 	python3 scripts/phase31-35-audit.py $(BUILD)
 	python3 scripts/phase36-40-audit.py $(BUILD)
 	python3 scripts/phase41-45-audit.py $(BUILD)
+	python3 scripts/phase100-audit.py $(BUILD)
 host-test: binaries $(DATA_IMAGE)
 	bash scripts/phase18-host-test.sh $(BUILD)
 	bash scripts/phase19-host-test.sh $(BUILD)
@@ -93,6 +99,7 @@ host-test: binaries $(DATA_IMAGE)
 	bash -o pipefail -c 'bash scripts/phase41-45-host-test.sh "$$1" 2>&1 | tee "$$1/host-41-45.log"' _ "$(BUILD)"
 	python3 tests/phase46-50/test_disk.py $(BUILD)
 	bash scripts/phase51-host-test.sh $(BUILD)
+	bash -o pipefail -c 'bash scripts/phase91-100-test.sh "$$1" 2>&1 | tee "$$1/host-91-100.log"' _ "$(BUILD)"
 regression: all audit host-test
 	@test "$(CPU_TEST)" = 0 || { echo "regression requires CPU_TEST=0"; exit 1; }
 	QEMU64="$(QEMU64)" python3 scripts/phase18-qemu.py --test $(BUILD)

@@ -173,7 +173,7 @@ def shell_smoke(sockpath,log,proc,persisted=False):
             test_cmd("echo recall","\nrecall\n")
             cases.append((["up","ret"],["SNAROS P30 CMD echo","\nrecall\n"]))
             test_cmd("history","echo recall")
-            test_cmd("version","snarOS x86-64 UEFI - phase 90")
+            test_cmd("version","snarOS x86-64 UEFI - phase 100")
             cases.append((keys("echo assert 1 eq 2 ")[:-1]+["shift-dot"]+keys(" /fail80.sh"),["snarOS> "]))
             for _, checks in CHECKS.values():
                 for line, output in checks:

@@ -14,25 +14,15 @@ struct cpu64_frame *user64_syscall(struct cpu64_frame *f)
     /* No raw user pointers; copy through supervisor aliases after validating
        all pages. Never format untrusted bytes as kernel log strings. */
     switch(f->rax){
-    case USER64_WRITE:{
-        char buf[256];
-        if(f->rsi>sizeof buf){f->rax=(uint64_t)-22;break;}
-        if(!user64_copy_from(s,buf,f->rdi,(size_t)f->rsi)){f->rax=(uint64_t)-14;break;}
-        for(size_t i=0;i<f->rsi;i++){
-            unsigned char c=(unsigned char)buf[i];
-            if(task64_job_active()){
-                task64_job_putchar(c=='\n'||(c>=32&&c<=126)?(char)c:'?');
-                continue;
-            }
-            console64_char(c=='\n'||(c>=32&&c<=126)?(char)c:'?');
-        }
-        f->rax=f->rsi;break;
-    }
+    case USER64_WRITE:return task100_io(f);
+    case USER100_GETPPID:f->rax=task100_parent();break;
     case USER64_EXIT:return task64_user_finish(f,1,f->rdi&255,0);
     case USER64_YIELD:f->rax=0;return task64_schedule(f,0);
     case USER64_GETPID:f->rax=task64_current();break;
     case USER64_TICKS:f->rax=timer64_ticks();break;
     case USER64_OPEN:case USER64_READ:case USER64_FILE_WRITE:case USER64_CLOSE:case USER64_SEEK:
+        if(f->rdi<3&&(f->rax==USER64_READ||f->rax==USER64_FILE_WRITE||f->rax==USER64_CLOSE))
+            return task100_io(f);
         if(task64_job_active()){f->rax=(uint64_t)-1;break;}
         /* Interrupt gate already disabled IF. Switch to kernel root for storage. */
         vmm64_select_root(0);

@@ -5,6 +5,10 @@
 #define TASK64_MAX 8u
 enum task64_state {TASK64_UNUSED,TASK64_READY,TASK64_RUNNING,TASK64_SLEEP,TASK64_BLOCKED,TASK64_DONE,TASK64_STOPPED};
 struct task64_info { unsigned state;uint64_t runs; };
+struct image100 { const void *data; size_t bytes; unsigned mode; };
+unsigned task100_parent(void);
+struct cpu64_frame *task100_io(struct cpu64_frame *);
+int task100_pipeline(const struct image100 *,unsigned);
 int task64_init(const struct boot64 *);
 int task64_create(void (*fn)(void));
 int task64_frame_valid(const struct cpu64_frame *);

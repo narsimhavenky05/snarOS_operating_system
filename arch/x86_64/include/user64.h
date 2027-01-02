@@ -19,6 +19,7 @@
 #define USER64_FILE_WRITE 8
 #define USER64_CLOSE 9
 #define USER64_SEEK 10
+#define USER100_GETPPID 11
 struct user64_segment {uint64_t va,offset,files,mem;unsigned flags;};
 struct user64_plan {uint64_t entry;unsigned count;struct user64_segment seg[USER64_MAX_SEGMENTS];};
 struct user64_space {uint64_t root,pdpt,pd,pt;unsigned pages;};
