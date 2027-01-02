@@ -171,7 +171,7 @@ static int simple80(char *line,int run)
         int truth=compare80(run?a:"0",op,run?b:"0");
         if(truth<0)return 0;
         if(!run)return 1;
-        if(same80(cmd,"test"))console64_write(truth?"true\n":"false\n");
+        if(same80(cmd,"test")){shell90_result(!truth);console64_write(truth?"true\n":"false\n");}
         else if(!truth){console64_write("Assertion failed.\n");return 0;}
         return 1;
     }

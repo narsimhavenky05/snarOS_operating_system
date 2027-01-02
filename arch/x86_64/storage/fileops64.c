@@ -3,6 +3,11 @@
 #include "console64.h"
 #include "shell55.h"
 
+static void report90(const char *message)
+{
+    shell90_result(1);
+    console64_write(message);
+}
 static int open_file(struct stream64 *s,const char *name)
 {
     char path[VFS64_PATH_LIMIT+1];
@@ -20,7 +25,7 @@ static void show(uint8_t c)
 {
     console64_char(c=='\n'||(c>=32&&c<=126)?(char)c:'?');
 }
-static void failed(void){console64_write("Read failed.\n");}
+static void failed(void){report90("Read failed.\n");}
 
 int storage64_measure(const char *path,struct storage64_counts *out)
 {
@@ -73,7 +78,7 @@ static int display(struct stream64 *s,unsigned limit)
 void storage64_cat(const char *path)
 {
     struct stream64 s;
-    if(!open_file(&s,path)){console64_write("Path not found.\n");return;}
+    if(!open_file(&s,path)){report90("Path not found.\n");return;}
     if(!display(&s,VFS64_FILE_LIMIT))failed();
     stream64_close(&s);
 }
@@ -98,12 +103,12 @@ void storage64_lines(const char *arg,int tail)
         limit=0;
         for(unsigned i=0;number[i];i++){
             if(number[i]<'0'||number[i]>'9'||(limit=limit*10+number[i]-'0')>65536){
-                console64_write("Use [0-65536] path.\n");return;
+                report90("Use [0-65536] path.\n");return;
             }
         }
     }
     struct stream64 s;
-    if(!open_file(&s,path)){console64_write("Path not found.\n");return;}
+    if(!open_file(&s,path)){report90("Path not found.\n");return;}
     if(tail&&limit){
         /* Walk backwards using the aligned cache. Skip the terminal delimiter. */
         size_t end=s.node.size,start=0;
@@ -126,9 +131,10 @@ void storage64_grep(const char *arg)
 {
     char needle[128];
     const char *path=split(arg,needle);
-    if(!path){console64_write("Use grep word path.\n");return;}
+    if(!path){report90("Use grep word path.\n");return;}
     struct stream64 s;
-    if(!open_file(&s,path)){console64_write("Path not found.\n");return;}
+    if(!open_file(&s,path)){report90("Path not found.\n");return;}
+    int matched=0;
     unsigned prefix[128]={0};
     for(unsigned i=1,j=0;needle[i];i++){
         while(j&&needle[i]!=needle[j])j=prefix[j-1];
@@ -144,11 +150,13 @@ void storage64_grep(const char *arg)
         while(j&&c!=(uint8_t)needle[j])j=prefix[j-1];
         if(c==(uint8_t)needle[j])j++;
         if(!needle[j]){
+            matched=1;
             if(!stream64_seek(&s,start)||!display(&s,1)){status=-1;break;}
             start=s.position;j=0;
         }
     }
     if(status<0)failed();
+    else if(!matched)shell90_result(1);
     stream64_close(&s);
 }
 void storage64_cmp(const char *arg)
@@ -156,15 +164,15 @@ void storage64_cmp(const char *arg)
     char left[128];
     const char *right=split(arg,left);
     struct stream64 a,b;
-    if(!right||!open_file(&a,left)){console64_write("Check both file paths.\n");return;}
-    if(!open_file(&b,right)){stream64_close(&a);console64_write("Check both file paths.\n");return;}
+    if(!right||!open_file(&a,left)){report90("Check both file paths.\n");return;}
+    if(!open_file(&b,right)){stream64_close(&a);report90("Check both file paths.\n");return;}
     for(unsigned offset=0;;offset++){
         uint8_t x,y;
         int ax=next_byte(&a,&x),by=next_byte(&b,&y);
         if(ax<0||by<0){failed();break;}
         if(!ax&&!by){console64_write("Identical.\n");break;}
         if(ax!=by||x!=y){
-            console64_write("Different at offset ");console64_number(offset);console64_char('\n');break;
+            report90("Different at offset ");console64_number(offset);console64_char('\n');break;
         }
     }
     stream64_close(&a);stream64_close(&b);
@@ -176,7 +184,7 @@ static void hex(unsigned value,unsigned digits)
 void storage64_hex(const char *arg)
 {
     struct stream64 s;
-    if(!open_file(&s,arg)){console64_write("Path not found.\n");return;}
+    if(!open_file(&s,arg)){report90("Path not found.\n");return;}
     uint8_t row[16];
     size_t n;
     while(!stream64_eof(&s)){
@@ -196,7 +204,7 @@ void storage64_hex(const char *arg)
 void storage64_strings(const char *arg)
 {
     struct stream64 s;
-    if(!open_file(&s,arg)){console64_write("Path not found.\n");return;}
+    if(!open_file(&s,arg)){report90("Path not found.\n");return;}
     uint8_t c,first[4];
     unsigned len=0;
     int status;

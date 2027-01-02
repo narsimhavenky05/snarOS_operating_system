@@ -20,6 +20,10 @@ struct cpu64_frame *user64_syscall(struct cpu64_frame *f)
         if(!user64_copy_from(s,buf,f->rdi,(size_t)f->rsi)){f->rax=(uint64_t)-14;break;}
         for(size_t i=0;i<f->rsi;i++){
             unsigned char c=(unsigned char)buf[i];
+            if(task64_job_active()){
+                task64_job_putchar(c=='\n'||(c>=32&&c<=126)?(char)c:'?');
+                continue;
+            }
             console64_char(c=='\n'||(c>=32&&c<=126)?(char)c:'?');
         }
         f->rax=f->rsi;break;
@@ -29,6 +33,7 @@ struct cpu64_frame *user64_syscall(struct cpu64_frame *f)
     case USER64_GETPID:f->rax=task64_current();break;
     case USER64_TICKS:f->rax=timer64_ticks();break;
     case USER64_OPEN:case USER64_READ:case USER64_FILE_WRITE:case USER64_CLOSE:case USER64_SEEK:
+        if(task64_job_active()){f->rax=(uint64_t)-1;break;}
         /* Interrupt gate already disabled IF. Switch to kernel root for storage. */
         vmm64_select_root(0);
         f->rax=fd64_syscall(s,f,task64_current());
